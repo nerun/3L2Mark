@@ -62,10 +62,10 @@ import zlib
 from fractions import Fraction
 from html import escape as html_escape
 
-VERSION = "1.0 Beta 22"
+VERSION = "1.0 Beta 23"
 # Compatibility with codebench.py Beta engines: Beta numbers whose tasks, tests, prompts and
 # weights are the same as in this version, so their scores can be mixed and compared.
-COMPAT = [18, 19, 20, 21, 22]
+COMPAT = [18, 19, 20, 21, 22, 23]
 # --migrate: runs made by these Beta versions can be brought to this version, because only the
 # tasks in MIGRATE_REDO changed since then. Their records are dropped and --resume asks them again.
 MIGRATE_FROM = [13, 14, 15, 16, 17]
@@ -5710,8 +5710,9 @@ def compare(out_dir, show_all=False):
         score = "%.1f" % agg["final"]
         if agg["stdev"] is not None:
             score += " ±%.1f" % agg["stdev"]
-        kinds = ", ".join("%d `%s`" % (n, k) for k, n in ex["kinds"].items() if n)
-        cut = "%d of %d%s" % (ex["cut"], ex["total"], " (%s)" % kinds if kinds else "")
+        kinds = ", ".join("%d %s" % (n, k) for k, n in ex["kinds"].items() if n)
+        cut = "%.1f%% (%d of %d%s)" % (100.0 * ex["cut"] / ex["total"] if ex["total"] else 0,
+                                       ex["cut"], ex["total"], ": %s" % kinds if kinds else "")
         L.append("| %d | %s | %s | %s | %s | %s |" % (
             i, meta["name"], score, cut,
             "-" if ex["stop_score"] is None else "%.1f (n=%d)" % (ex["stop_score"], ex["stop_n"]),
