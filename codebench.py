@@ -62,10 +62,10 @@ import zlib
 from fractions import Fraction
 from html import escape as html_escape
 
-VERSION = "1.0 Beta 21"
+VERSION = "1.0 Beta 22"
 # Compatibility with codebench.py Beta engines: Beta numbers whose tasks, tests, prompts and
 # weights are the same as in this version, so their scores can be mixed and compared.
-COMPAT = [18, 19, 20, 21]
+COMPAT = [18, 19, 20, 21, 22]
 # --migrate: runs made by these Beta versions can be brought to this version, because only the
 # tasks in MIGRATE_REDO changed since then. Their records are dropped and --resume asks them again.
 MIGRATE_FROM = [13, 14, 15, 16, 17]
@@ -5775,8 +5775,12 @@ def parse_args(argv):
     p.add_argument("--resume", metavar="DIR", help="continue an interrupted run stored in DIR")
     p.add_argument("--records", metavar="DIR",
                    help="list the stored records of the run in DIR, one line each, and exit")
-    p.add_argument("--remove", type=int, metavar="N",
-                   help="with --records: delete record number N (as listed) so that --resume asks it again")
+    p.add_argument("--remove", metavar="LIST",
+                   help="with --records: delete records by number (as listed) so that --resume asks them "
+                        "again; accepts numbers and ranges, e.g. 77 or 3,7,34-107")
+    p.add_argument("--remove-run", metavar="LIST",
+                   help="with --records: delete every record of the given runs (the k of --runs) so that "
+                        "--resume asks them again, e.g. 6 or 6-10")
     p.add_argument("--migrate", metavar="DIR",
                    help="copy the run in DIR, made by an older compatible version, to DIR-betaN "
                         "without the records of the tasks that changed since, and exit; then "
@@ -5787,8 +5791,26 @@ def parse_args(argv):
     return p.parse_args(argv)
 
 
-def records_cmd(run_dir, remove):
-    """List the records of a stored run, or delete one so that --resume asks it again."""
+def parse_numbers(spec, count, what):
+    """Turn "3,7,34-107" into a sorted list of numbers between 1 and count."""
+    numbers = set()
+    for part in spec.split(","):
+        m = re.match(r"\s*(\d+)\s*(?:-\s*(\d+)\s*)?$", part)
+        if not m:
+            raise ValueError("Invalid %s number or range: %r." % (what, part))
+        first = int(m.group(1))
+        last = int(m.group(2) or first)
+        if first > last:
+            raise ValueError("Invalid range %d-%d: the first number is larger than the last." % (first, last))
+        for n in (first, last):
+            if not 1 <= n <= count:
+                raise ValueError("No %s number %d (the last one is %d)." % (what, n, count))
+        numbers.update(range(first, last + 1))
+    return sorted(numbers)
+
+
+def records_cmd(run_dir, remove, remove_run):
+    """List the records of a stored run, or delete some so that --resume asks them again."""
     path = os.path.join(run_dir.rstrip("/"), "results.json")
     try:
         with open(path, encoding="utf-8") as f:
@@ -5797,17 +5819,31 @@ def records_cmd(run_dir, remove):
         print("Cannot read %s: %s" % (path, e))
         return 2
     recs = data["results"]
-    if remove is not None:
-        if not 1 <= remove <= len(recs):
-            print("No record number %d (the run has %d)." % (remove, len(recs)))
+    if remove is not None or remove_run is not None:
+        # Every number refers to the current listing; one bad entry removes nothing.
+        try:
+            if remove is not None:
+                numbers = parse_numbers(remove, len(recs), "record")
+            else:
+                last = max([data["meta"].get("runs", 1)] + [r["run"] for r in recs])
+                runs = set(parse_numbers(remove_run, last, "run"))
+                numbers = [n for n, r in enumerate(recs, 1) if r["run"] in runs]
+                if not numbers:
+                    raise ValueError("No records of run %s." % remove_run)
+        except ValueError as e:
+            print(e)
             return 2
-        gone = recs.pop(remove - 1)
+        gone = [(n, recs[n - 1]) for n in numbers]
+        chosen = set(numbers)
+        data["results"] = [r for n, r in enumerate(recs, 1) if n not in chosen]
         shutil.copyfile(path, path + ".bak")
         data["meta"]["partial"] = True
         with open(path, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=1)
-        print("Removed record %d: %s run %d (backup: %s.bak)." % (remove, gone["task"], gone["run"], path))
-        print("Ask it again with:  python3 %s --resume %s --runs %s  (same options as the original run)"
+        for n, r in gone:
+            print("Removed record %d: %s run %d" % (n, r["task"], r["run"]))
+        print("Removed %d record(s) (backup: %s.bak)." % (len(gone), path))
+        print("Ask again with:  python3 %s --resume %s --runs %s  (same options as the original run)"
               % (sys.argv[0], run_dir.rstrip("/"), data["meta"].get("runs", 1)))
         return 0
     m = data["meta"]
@@ -5884,11 +5920,14 @@ def main(argv=None):
     args = parse_args(argv if argv is not None else sys.argv[1:])
     if args.compare or args.compare_all:
         return compare(args.out, args.compare_all)
-    if args.remove is not None and not args.records:
-        print("--remove needs --records DIR")
+    if (args.remove is not None or args.remove_run is not None) and not args.records:
+        print("--remove and --remove-run need --records DIR")
+        return 2
+    if args.remove is not None and args.remove_run is not None:
+        print("Use either --remove or --remove-run, not both")
         return 2
     if args.records:
-        return records_cmd(args.records, args.remove)
+        return records_cmd(args.records, args.remove, args.remove_run)
     if args.migrate:
         return migrate_cmd(args.migrate)
 

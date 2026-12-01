@@ -67,13 +67,15 @@ python3 codebench.py --runs 10 --resume results/<MODEL FOLDER>/<YYYYMMDD-HHMMSS>
 
 Use the same server setup (model, quantization, `-ctk`/`-ctv`, context) and the same `--max-tokens` as in the first runs, because `--resume` uses the options of the current command line.
 
-To redo a single answer (for example, one slowed down by something on your machine), list the stored records of a run, remove the one you want by its number, and resume with the same options as the original run:
+To redo a single answer (for example, one slowed down by something on your machine), list the stored records of a run, remove the ones you want by number, and resume with the same options as the original run:
 
 ```sh
 python3 codebench.py --records results/<MODEL FOLDER>/<YYYYMMDD-HHMMSS>
 python3 codebench.py --records results/<MODEL FOLDER>/<YYYYMMDD-HHMMSS> --remove 77
 python3 codebench.py --runs 5 --resume results/<MODEL FOLDER>/<YYYYMMDD-HHMMSS>
 ```
+
+`--remove` also takes ranges and lists, such as `34-107` or `3,7,34-107`. All numbers refer to the same listing. `--remove-run` takes the same syntax and deletes every record of the given runs (the k of `--runs`), such as `--remove-run 6` or `--remove-run 6-10`. The previous `results.json` is saved as `results.json.bak`.
 
 When a new version changes only a few tasks, a run made by an older version does not have to be redone from scratch. `--migrate` copies it to a new folder (`<YYYYMMDD-HHMMSS>-betaN`) without the answers of the changed tasks, leaving the original untouched; resuming the copy asks only those again:
 
