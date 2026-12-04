@@ -77,7 +77,7 @@ Program tasks are stdin/stdout programs. Expected outputs are computed at run ti
 2. **Every `given` program scores below 50%**. In bugfix tasks only a few "base" tests may pass on the buggy code; in optimize tasks the small correctness tests weigh 0.5 each so that the unchanged program gets about 25%.
 3. **Time limits are far from both sides.** Reference solutions take well under 1 s against limits of 2-4 s; slow originals do not finish at 5x the limit. Never add a tier where a plausible solution sits near the limit: that turns CPU speed into score noise. Measure before choosing sizes.
 4. **Determinism.** Generate test data only with `Rng` (a fixed LCG) or closed-form arithmetic, never `random`. Results must be identical on every Python version.
-5. **Each bug has isolated tests.** A test should fail because of one bug where possible, so fixing k of n bugs yields proportional credit. When bugs unavoidably interact, order tests from independent to combined.
+5. **Each bug has isolated tests.** A test should fail because of one bug where possible, so fixing k of n bugs yields proportional credit. When bugs unavoidably interact, order tests from independent to combined. `--selftest` grades each bugfix task once per fix with that fix left out (`without fix i:` line) and fails when one still scores 100%: that bug is masked or untested. `dep` marks a fix whose anchor only exists after another fix.
 6. **Specs are complete and unambiguous.** If two reasonable readings of the spec give different outputs, either fix the spec or keep that case out of the tests.
 7. **Large expected values without slow references.** Where a Python reference would take seconds (inversions for n = 2,000,000, BFS on 10^6 cells), build inputs whose answer has a closed form (`_inv_blocks`, `_maze_serpentine`).
 
@@ -119,6 +119,8 @@ Program tasks are stdin/stdout programs. Expected outputs are computed at run ti
 ## Results format
 
 `results/<model>/<timestamp>/` holds `results.json` (meta + per task-run records), `report.md`, and `answers/<task>_run<k>.md|.<ext>` (prompt, reasoning, answer, extracted code). `--compare` and `--resume` read `results.json`; keep it backward compatible or bump `VERSION`.
+
+`results.json` and `report.md` are written through `write_atomic` (temporary file, then `os.replace`), so an interruption never leaves a truncated file.
 
 **Provenance.** `meta.sessions` lists every session that produced answers (start time, version, llama.cpp build, model path, machine, toolchains); each record's `session` is its index there. Records made before Beta 24 have no `session` (build unknown), and the first entry of an older run (`legacy: true`) only describes its last session. The top-level `meta` keeps the run's settings: `--resume` compares them (`RESUME_SETTINGS`: model, server sampling, overrides, seed, max tokens, time per answer, time scale, system prompt, loop detection, C# target) and refuses a mismatch unless `--force`, which keeps the stored values and records the differences in the session (`forced`). A changed build is allowed and noted; `report.md` then counts answers per build. Changing `--runs` is allowed (that is how a run grows from 5 to 10).
 

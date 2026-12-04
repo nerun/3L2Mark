@@ -62,10 +62,10 @@ import zlib
 from fractions import Fraction
 from html import escape as html_escape
 
-VERSION = "1.0 Beta 24"
+VERSION = "1.0 Beta 25"
 # Compatibility with codebench.py Beta engines: Beta numbers whose tasks, tests, prompts and
 # weights are the same as in this version, so their scores can be mixed and compared.
-COMPAT = [18, 19, 20, 21, 22, 23, 24]
+COMPAT = [18, 19, 20, 21, 22, 23, 24, 25]
 # --migrate: runs made by these Beta versions can be brought to this version, because only the
 # tasks in MIGRATE_REDO changed since then. Their records are dropped and --resume asks them again.
 MIGRATE_FROM = [13, 14, 15, 16, 17]
@@ -4992,10 +4992,27 @@ def selftest(tasks, tc, scale):
             if res2["score"] >= 0.5:
                 ok_all = False
                 notes.append("ORIGINAL SCORES TOO HIGH")
+        left_out = []
+        if len(t.get("fixes") or []) > 1:
+            # Every fix must matter: a program with all fixes but one scoring 100% means that bug
+            # is masked or untested (invariant 5).
+            for i in range(len(t["fixes"])):
+                try:
+                    src = apply_fixes(t["given"], t["fixes"][:i] + t["fixes"][i + 1:])
+                except AssertionError:
+                    left_out.append("dep")  # a later fix edits the text this one writes
+                    continue
+                sc = grade_answer(t, "```%s\n%s```\n" % (fence, src), tc, scale)["score"]
+                left_out.append("%.0f" % (100 * sc))
+                if sc >= 1.0:
+                    ok_all = False
+                    notes.append("FIX %d CHANGES NOTHING" % (i + 1))
         notes.append("slowest test %.2fs, total %.0fs" % (slowest, time.monotonic() - t0))
         if lang in ("c", "cpp"):
             notes.append("sanitizers on" if res["sanitizers"] else "sanitizers OFF")
         print("%-22s %-7s %10s %10s  %s" % (t["id"], lang, ref_txt, orig_txt, " | ".join(notes)))
+        if left_out:
+            print("%-22s %-7s %10s %10s  without fix i: %s" % ("", "", "", "", ", ".join(left_out)))
         sys.stdout.flush()
     print("\nSelf-test %s." % ("PASSED" if ok_all else "FAILED"))
     return 0 if ok_all else 1
@@ -5004,6 +5021,17 @@ def selftest(tasks, tc, scale):
 # ==========================================================================
 # Reports
 # ==========================================================================
+
+def write_atomic(path, text):
+    """Write a file so that an interruption (Ctrl+C, power loss, full disk) leaves either the old
+    file or the new one, never a truncated mix."""
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+
 
 def slugify(name):
     name = os.path.basename(name.strip().rstrip("/"))
@@ -5250,8 +5278,7 @@ def write_report(path, meta, results, tasks):
     if not any_fail:
         add("None.")
         add("")
-    with open(path, "w", encoding="utf-8") as f:
-        f.write("\n".join(L))
+    write_atomic(path, "\n".join(L))
     return agg
 
 
@@ -5813,8 +5840,7 @@ def records_cmd(run_dir, remove, remove_run):
         data["results"] = [r for n, r in enumerate(recs, 1) if n not in chosen]
         shutil.copyfile(path, path + ".bak")
         data["meta"]["partial"] = True
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=1)
+        write_atomic(path, json.dumps(data, indent=1))
         for n, r in gone:
             print("Removed record %d: %s run %d" % (n, r["task"], r["run"]))
         print("Removed %d record(s) (backup: %s.bak)." % (len(gone), path))
@@ -5863,7 +5889,7 @@ def migrate_cmd(run_dir):
     def ignore(folder, names):
         skip = {n for n in names if n.startswith(prefixes)}
         if os.path.abspath(folder) == os.path.abspath(run_dir):
-            skip |= {"results.json", "results.json.bak", "report.md"} & set(names)
+            skip |= {"results.json", "results.json.bak", "results.json.tmp", "report.md", "report.md.tmp"} & set(names)
         return skip
 
     shutil.copytree(run_dir, dest, ignore=ignore)
@@ -5873,8 +5899,7 @@ def migrate_cmd(run_dir):
     meta["partial"] = True
     meta["migrated_from"] = {"version": old_version, "dir": run_dir, "redo": list(MIGRATE_REDO),
                              "date": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
-    with open(os.path.join(dest, "results.json"), "w", encoding="utf-8") as f:
-        json.dump({"meta": meta, "results": kept}, f, indent=1)
+    write_atomic(os.path.join(dest, "results.json"), json.dumps({"meta": meta, "results": kept}, indent=1))
     write_report(os.path.join(dest, "report.md"), meta, kept, list(TASKS))
     print("Migrated %s (%s) to %s (%s)." % (run_dir, old_version, dest, VERSION))
     print("Kept %d record(s), dropped %d of the changed tasks (%s). The source folder is untouched."
@@ -6100,8 +6125,7 @@ def main(argv=None):
         slim = []
         for r in results:
             slim.append({k: v for k, v in r.items() if k != "code"})
-        with open(os.path.join(run_dir, "results.json"), "w", encoding="utf-8") as f:
-            json.dump({"meta": meta, "results": slim}, f, indent=1)
+        write_atomic(os.path.join(run_dir, "results.json"), json.dumps({"meta": meta, "results": slim}, indent=1))
         return write_report(os.path.join(run_dir, "report.md"), meta, results, tasks)
 
     print("\nModel: %s   (server: %s%s)" % (name, server.url,
