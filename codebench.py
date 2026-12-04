@@ -62,10 +62,10 @@ import zlib
 from fractions import Fraction
 from html import escape as html_escape
 
-VERSION = "1.0 Beta 25"
+VERSION = "1.0 Beta 26"
 # Compatibility with codebench.py Beta engines: Beta numbers whose tasks, tests, prompts and
 # weights are the same as in this version, so their scores can be mixed and compared.
-COMPAT = [18, 19, 20, 21, 22, 23, 24, 25]
+COMPAT = [18, 19, 20, 21, 22, 23, 24, 25, 26]
 # --migrate: runs made by these Beta versions can be brought to this version, because only the
 # tasks in MIGRATE_REDO changed since then. Their records are dropped and --resume asks them again.
 MIGRATE_FROM = [13, 14, 15, 16, 17]
@@ -3581,9 +3581,16 @@ def sql_head(stmt):
     return re.sub(r"\s+", " ", s)[:40]
 
 
+def _sql_authorizer(action, *rest):
+    # The model's SQL runs inside this process: ATTACH (and VACUUM INTO, which checks the same
+    # action) would create files in the current directory. No task needs either.
+    return sqlite3.SQLITE_DENY if action == sqlite3.SQLITE_ATTACH else sqlite3.SQLITE_OK
+
+
 def sql_connect():
     conn = sqlite3.connect(":memory:", isolation_level=None)
     conn.execute("PRAGMA foreign_keys = ON")
+    conn.set_authorizer(_sql_authorizer)
     return conn
 
 
@@ -3853,6 +3860,7 @@ _ITEMS = "SELECT order_id, product_id, qty FROM order_items ORDER BY order_id, p
 def _shop_index_check(answer):
     schema = sql_statements(answer)
     conn = sql_connect()
+    sql_guard(conn, 10)  # like every other run of the model's script
     try:
         run_script(conn, schema)
         for row in conn.execute("PRAGMA index_list('orders')").fetchall():
