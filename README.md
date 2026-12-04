@@ -65,7 +65,7 @@ To add more runs to a finished battery (for example, you ran `--runs 5` and now 
 python3 codebench.py --runs 10 --resume results/<MODEL FOLDER>/<YYYYMMDD-HHMMSS>
 ```
 
-Use the same server setup (model, quantization, `-ctk`/`-ctv`, context) and the same options as in the first runs. `--resume` refuses to continue when the model, the server's sampling settings, the seed, `--max-tokens`, `--task-timeout`, `--time-scale`, the system prompt, the loop detection or the C# target differ from the stored run, and prints the differences; add `--force` to continue anyway. A newer llama.cpp build is accepted: every answer records the build that produced it, and the report counts the answers of each build.
+Use the same server setup (model, quantization, `-ctk`/`-ctv`, context) and the same options as in the first runs. `--resume` refuses to continue when the model, the server's sampling settings, the seed, `--max-tokens`, `--task-timeout`, `--time-scale`, the system prompt, the loop detection or the C# target differ from the stored run, and prints the differences; add `--force` to continue anyway. A newer llama.cpp build is accepted: every answer records the build that produced it, and the report counts the answers of each build. When the server runs on this machine, the benchmark also records the command that started it (read from `/proc`), so options the server does not report, such as `-ngl`, `-ctk` or speculative decoding, are kept too.
 
 To redo a single answer (for example, one slowed down by something on your machine), list the stored records of a run, remove the ones you want by number, and resume with the same options as the original run:
 
@@ -77,11 +77,11 @@ python3 codebench.py --runs 5 --resume results/<MODEL FOLDER>/<YYYYMMDD-HHMMSS>
 
 `--remove` also takes ranges and lists, such as `34-107` or `3,7,34-107`. All numbers refer to the same listing. `--remove-run` takes the same syntax and deletes every record of the given runs (the k of `--runs`), such as `--remove-run 6` or `--remove-run 6-10`. The previous `results.json` is saved as `results.json.bak`.
 
-When a new version changes only a few tasks, a run made by an older version does not have to be redone from scratch. `--migrate` copies it to a new folder (`<YYYYMMDD-HHMMSS>-betaN`) without the answers of the changed tasks, leaving the original untouched; resuming the copy asks only those again:
+When a new version changes only a few tasks, a run made by an older version does not have to be redone from scratch. `--migrate` copies it to a new folder (`<YYYYMMDD-HHMMSS>-v<version>`, e.g. `-v1.1`) without the answers of the changed tasks, leaving the original untouched; resuming the copy asks only those again:
 
 ```sh
 python3 codebench.py --migrate results/<MODEL FOLDER>/<YYYYMMDD-HHMMSS>
-python3 codebench.py --runs 5 --resume results/<MODEL FOLDER>/<YYYYMMDD-HHMMSS>-betaN
+python3 codebench.py --runs 5 --resume results/<MODEL FOLDER>/<YYYYMMDD-HHMMSS>-v<version>
 ```
 
 When finished, use:
@@ -90,6 +90,6 @@ When finished, use:
 python3 codebench.py --compare
 ```
 
-All models tested within the `results/` folder will be compared and ranked. The comparison report will be located in `results/comparison.md`, together with a formatted, self-contained copy in `results/comparison.html`.
+All models tested within the `results/` folder will be compared and ranked. The comparison report will be located in `results/comparison.md`, together with a formatted, self-contained copy in `results/comparison.html`. Its last section lists the model files, server settings and benchmark options of every model.
 
 The report calculates the average and standard deviation of each run for each model tested. Therefore, to maintain consistency in your tests, run the same number of times (`--runs`) for each model you are testing.

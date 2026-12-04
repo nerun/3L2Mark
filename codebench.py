@@ -51,6 +51,7 @@ import math
 import os
 import re
 import resource
+import shlex
 import shutil
 import signal
 import sqlite3
@@ -65,14 +66,15 @@ import zlib
 from fractions import Fraction
 from html import escape as html_escape
 
-VERSION = "1.0 Beta 28"
-# Compatibility with codebench.py Beta engines: Beta numbers whose tasks, tests, prompts and
-# weights are the same as in this version, so their scores can be mixed and compared.
-COMPAT = [18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28]
-# --migrate: runs made by these Beta versions can be brought to this version, because only the
-# tasks in MIGRATE_REDO changed since then. Their records are dropped and --resume asks them again.
-MIGRATE_FROM = [13, 14, 15, 16, 17]
-MIGRATE_REDO = ["py_opt_subsum", "cs_write_sheet"]
+VERSION = "1.0"
+# Versions whose tasks, tests, prompts and weights are the same as in this version, so their
+# scores can be mixed and compared. 1.0.x changes leave scores alone (append here); 1.x changes
+# alter them (reset to the new version alone).
+COMPAT = ["1.0"]
+# --migrate: runs made by these versions can be brought to this version, because only the tasks
+# in MIGRATE_REDO changed since then. Their records are dropped and --resume asks them again.
+MIGRATE_FROM = []
+MIGRATE_REDO = []
 DEFAULT_URL = "http://127.0.0.1:9931"
 M64 = (1 << 64) - 1
 
@@ -198,6 +200,10 @@ def child_env():
         "UBSAN_OPTIONS": "halt_on_error=1:print_stacktrace=0",
         "DOTNET_CLI_TELEMETRY_OPTOUT": "1", "DOTNET_NOLOGO": "1",
         "DOTNET_gcServer": "0", "DOTNET_EnableWriteXorExecute": "0", "DOTNET_TieredPGO": "0",
+        # RLIMIT_AS kills the .NET runtime, so C# gets the GC's own cap instead (3 GiB, like
+        # NATIVE_MEM): a runaway allocation ends in "Out of memory" instead of swapping the machine.
+        # Mono ignores it.
+        "DOTNET_GCHeapHardLimit": "0xC0000000",
         "PYTHONDONTWRITEBYTECODE": "1",
     })
     env.pop("JAVA_TOOL_OPTIONS", None)
@@ -547,6 +553,80 @@ class LoopWatch:
         return self.low >= LOOP_Z_CHECKS
 
 
+LOOPBACK_HOSTS = ("localhost", "127.0.0.1", "::1", "0.0.0.0", "::")
+SECRET_ARG = re.compile(r"key|token|password|secret", re.I)
+# Program names of a llama.cpp server: llama-server, the unified "llama serve" binary, or the old
+# "server" example.
+LLAMA_SERVER_BIN = re.compile(r"llama(-server)?|server")
+
+
+def mask_secrets(argv):
+    """Hide the value of options such as --api-key or --hf-token: the command is stored and shown."""
+    out, hide = [], False
+    for a in argv:
+        if hide:
+            out.append("***")
+            hide = False
+        elif a.startswith("-") and "=" in a and SECRET_ARG.search(a.split("=", 1)[0]):
+            out.append(a.split("=", 1)[0] + "=***")
+        else:
+            out.append(a)
+            hide = a.startswith("-") and (bool(SECRET_ARG.search(a)) or a == "-hft")
+    return out
+
+
+def server_command(host, port):
+    """Command line of the local process listening on host:port (the llama.cpp server), or None.
+    It is read from /proc, so it only works for a server on this machine, run by the same user,
+    in the same network namespace. Options the server does not report (GPU layers, KV cache type,
+    flash attention, speculative decoding) are only known this way."""
+    if host not in LOOPBACK_HOSTS and not host.startswith("127."):
+        return None
+    inodes = set()
+    for table in ("/proc/net/tcp", "/proc/net/tcp6"):
+        try:
+            with open(table) as f:
+                next(f)
+                for line in f:
+                    cols = line.split()
+                    # st 0A is LISTEN; the local port is the hex number after the colon.
+                    if len(cols) > 9 and cols[3] == "0A" and int(cols[1].rsplit(":", 1)[1], 16) == port:
+                        inodes.add("socket:[%s]" % cols[9])
+        except (OSError, ValueError, StopIteration):
+            continue
+    if not inodes:
+        return None
+    pids = sorted((int(p) for p in os.listdir("/proc") if p.isdigit()))
+    for pid in pids:
+        try:
+            fds = os.listdir("/proc/%d/fd" % pid)
+        except OSError:
+            continue
+        for fd in fds:
+            try:
+                if os.readlink("/proc/%d/fd/%s" % (pid, fd)) in inodes:
+                    with open("/proc/%d/cmdline" % pid, "rb") as f:
+                        argv = f.read().decode("utf-8", "replace").split("\0")
+                    while argv and argv[-1] == "":
+                        argv.pop()
+                    # A proxy in front of the server (docker-proxy, llama-swap, an ssh tunnel) owns
+                    # the port too: its command line says nothing about the server's options.
+                    if not argv or not LLAMA_SERVER_BIN.fullmatch(os.path.basename(argv[0])):
+                        return None
+                    return mask_secrets(argv)
+            except OSError:
+                continue
+    return None
+
+
+def short_build(build):
+    """llama.cpp build number without the commit hash: "b1234-0abc123d" -> "b1234"."""
+    if not build:
+        return build
+    m = re.match(r"(b\d+)-[0-9a-f]+$", build)
+    return m.group(1) if m else build
+
+
 class Server:
     def __init__(self, url, api_key=None):
         u = urllib.parse.urlparse(url if "://" in url else "http://" + url)
@@ -604,7 +684,7 @@ class Server:
             if props.get("model_path"):
                 info["model_path"] = props["model_path"]
             if props.get("build_info"):
-                info["build_info"] = props["build_info"]
+                info["build_info"] = short_build(props["build_info"])
             dgs = props.get("default_generation_settings") or {}
             if dgs.get("n_ctx"):
                 info["n_ctx"] = dgs["n_ctx"]
@@ -616,6 +696,9 @@ class Server:
                     keep[k] = params[k]
             if keep:
                 info["sampling"] = keep
+        launch = server_command(self.host, self.port)
+        if launch:
+            info["launch"] = launch
         return info
 
     def chat(self, messages, max_tokens, seed, wall_limit, extra=None, idle_timeout=600,
@@ -5107,7 +5190,102 @@ def slugify(name):
     return name or "model"
 
 
+def _cmd_output(argv, timeout=5):
+    try:
+        p = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=timeout)
+        return p.stdout.decode("utf-8", "replace") if p.returncode == 0 else ""
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def gpu_info():
+    """Graphics cards with their memory, best effort: nvidia-smi for NVIDIA, otherwise sysfs (VRAM
+    from amdgpu) with the name from lspci. Empty list when nothing is found."""
+    out = []
+    for line in _cmd_output(["nvidia-smi", "--query-gpu=name,memory.total",
+                             "--format=csv,noheader,nounits"]).splitlines():
+        name, _, mib = line.rpartition(",")
+        if name.strip() and mib.strip().isdigit():
+            out.append("%s %.0f GB VRAM" % (name.strip(), int(mib) / 1024.0))
+    by_nvidia_smi = bool(out)
+    try:
+        cards = sorted(c for c in os.listdir("/sys/class/drm") if re.fullmatch(r"card\d+", c))
+    except OSError:
+        cards = []
+    for card in cards:
+        dev = "/sys/class/drm/%s/device" % card
+        try:
+            with open(dev + "/vendor") as f:
+                vendor = f.read().strip()
+            with open(dev + "/device") as f:
+                device = f.read().strip()
+        except OSError:
+            continue
+        if vendor == "0x10de" and by_nvidia_smi:
+            continue  # already listed by nvidia-smi
+        slot = os.path.basename(os.path.realpath(dev))
+        fields = re.findall(r'"([^"]*)"', _cmd_output(["lspci", "-mm", "-s", slot]))
+        name = fields[2] if len(fields) > 2 else "PCI %s:%s" % (vendor[2:], device[2:])
+        try:
+            with open(dev + "/mem_info_vram_total") as f:
+                name += " %.0f GB VRAM" % (int(f.read()) / 2.0 ** 30)
+        except (OSError, ValueError):
+            pass
+        out.append(name)
+    return out
+
+
+def ram_info():
+    """Installed RAM as people name it ("32 GB", binary size with the usual label). The memory
+    blocks in sysfs add up to the installed size; MemTotal is smaller (firmware and kernel
+    reservations) and is only the fallback."""
+    try:
+        base = "/sys/devices/system/memory"
+        with open(base + "/block_size_bytes") as f:
+            block = int(f.read().strip(), 16)
+        n = len([d for d in os.listdir(base) if re.fullmatch(r"memory\d+", d)])
+        if block and n:
+            return "%.0f GB RAM" % (n * block / 2.0 ** 30)
+    except (OSError, ValueError):
+        pass
+    try:
+        with open("/proc/meminfo") as f:
+            for ln in f:
+                if ln.startswith("MemTotal:"):
+                    return "%.0f GB RAM" % (int(ln.split()[1]) / 2.0 ** 20)
+    except (OSError, ValueError, IndexError):
+        pass
+    return ""
+
+
+def os_info():
+    """Distribution, kernel, architecture and C library, e.g. "Debian GNU/Linux forky/sid, kernel
+    7.3.6+deb14-amd64, x86_64, glibc 2.43". The distribution comes from os-release (freedesktop
+    standard, /etc first, then /usr/lib); a system without it shows "Linux". The C library is left
+    out when it is not glibc (musl cannot be detected reliably)."""
+    import platform
+    distro = ""
+    for path in ("/etc/os-release", "/usr/lib/os-release"):
+        try:
+            fields = {}
+            with open(path, encoding="utf-8", errors="replace") as f:
+                for ln in f:
+                    key, sep, value = ln.strip().partition("=")
+                    if sep:
+                        fields[key] = value.strip().strip("\"'")
+            distro = fields.get("PRETTY_NAME") or " ".join(
+                v for v in (fields.get("NAME"), fields.get("VERSION")) if v)
+            break
+        except OSError:
+            continue
+    lib, ver = platform.libc_ver()
+    parts = [distro or "Linux", "kernel " + platform.release(), platform.machine(),
+             "%s %s" % (lib, ver) if lib and ver else ""]
+    return ", ".join(p for p in parts if p)
+
+
 def machine_info():
+    """CPU | RAM | GPUs | operating system, one line (stored per session and shown in the reports)."""
     cpu = ""
     try:
         with open("/proc/cpuinfo") as f:
@@ -5118,7 +5296,8 @@ def machine_info():
     except Exception:
         pass
     import platform
-    return "%s | %s" % (cpu or platform.processor() or "unknown CPU", platform.platform())
+    parts = [cpu or platform.processor() or "unknown CPU", ram_info()] + gpu_info() + [os_info()]
+    return " | ".join(p for p in parts if p)
 
 
 def aggregate(results, tasks):
@@ -5189,15 +5368,22 @@ def fmt_tps(mean, stdev):
     return "%.1f" % mean + ("" if stdev is None else " ±%.1f" % stdev)
 
 
-def beta_number(version):
-    m = re.match(r"1\.0 Beta (\d+)$", version or "")
-    return int(m.group(1)) if m else None
+def version_key(version):
+    """Sort key: 1.0 < 1.0.1 < 1.1 < 2.0. Unknown formats sort first."""
+    m = re.match(r"(\d+)\.(\d+)(?:\.(\d+))?$", version or "")
+    if not m:
+        return (-1,)
+    return tuple(int(x or 0) for x in m.groups())
+
+
+def version_slug(version):
+    """Folder suffix of a migrated copy: "1.1" -> "v1.1"."""
+    return "v" + re.sub(r"[^0-9A-Za-z.]+", "-", version or "unknown")
 
 
 def version_group(version):
     """Versions listed in COMPAT share one group; any other version is a group of its own."""
-    m = re.match(r"1\.0 Beta (\d+)$", version or "")
-    return "compat" if m and int(m.group(1)) in COMPAT else version
+    return "compat" if version in COMPAT else version
 
 
 def fmt_secs(s):
@@ -5209,15 +5395,20 @@ def fmt_secs(s):
     return "%ds" % s
 
 
+def shell_join(argv):
+    """A command line for display, quoted like a shell would need it."""
+    return " ".join(shlex.quote(a) for a in argv)
+
+
 def answers_by_build(meta, results):
-    """[(llama.cpp build, number of answers)] in order of first use. Records made before Beta 24
+    """[(llama.cpp build, number of answers)] in order of first use. Records of older runs
     carry no session: their build is unknown."""
     sessions = meta.get("sessions") or []
     counts = {}
     for r in results:
         s = r.get("session")
-        build = (sessions[s].get("build") or "unknown") if s is not None and s < len(sessions) \
-            else "unknown (before Beta 24)"
+        build = (short_build(sessions[s].get("build")) or "unknown") if s is not None and s < len(sessions) \
+            else "unknown (older run)"
         counts[build] = counts.get(build, 0) + 1
     return list(counts.items())
 
@@ -5261,12 +5452,14 @@ def write_report(path, meta, results, tasks):
     if len(builds) > 1:
         add("| llama.cpp build (answers) | %s |" % ", ".join("%s (%d)" % kv for kv in builds))
     elif meta["server"].get("build_info"):
-        add("| llama.cpp build | %s |" % meta["server"]["build_info"])
+        add("| llama.cpp build | %s |" % short_build(meta["server"]["build_info"]))
+    if meta["server"].get("launch"):
+        add("| Server command | `%s` |" % md_cell(shell_join(meta["server"]["launch"])))
     add("| Request overrides | %s |" % (json.dumps(meta["overrides"]) if meta["overrides"] else "none (server defaults)"))
     add("| Runs per task / base seed | %d / %d |" % (meta["runs"], meta["seed"]))
     add("| Max tokens / time per answer | %d / %s |" % (meta["max_tokens"], fmt_secs(meta["task_timeout"])))
     add("| Time-limit scale | %.2f |" % meta["scale"])
-    add("| Machine | %s |" % meta["machine"])
+    add("| Machine | %s |" % re.sub(r"\s*\|\s*", ", ", meta["machine"]))
     add("| Toolchains | %s |" % "; ".join("%s: %s" % (LANG_LABEL[k], v) for k, v in meta["toolchains"].items()))
     add("| Benchmark version | %s |" % meta.get("version", "unknown"))
     mig = meta.get("migrated_from")
@@ -5517,6 +5710,7 @@ tr.p1 td.rank{box-shadow:inset 3px 0 0 var(--gold); color:var(--gold)}
 tr.p2 td.rank{box-shadow:inset 3px 0 0 var(--silver); color:var(--silver)}
 tr.p3 td.rank{box-shadow:inset 3px 0 0 var(--bronze); color:var(--bronze)}
 table.ranking td:nth-child(3){font-weight:700}
+table.servers td:last-child,table.settings td:last-child{white-space:normal; min-width:22em}
 
 @media (max-width:640px){
   body{padding-top:32px}
@@ -5537,13 +5731,24 @@ table.ranking td:nth-child(3){font-weight:700}
 
 def md_inline(text):
     """Escape text and render the only inline Markdown that comparison.md uses."""
-    text = html_escape(text, quote=False)
+    text = html_escape(text, quote=False).replace("&lt;br&gt;", "<br>")  # line break inside a table cell
     text = re.sub(r"`([^`]+)`", r"<code>\1</code>", text)
     return re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", text)
 
 
+def md_cell(text):
+    """Free text inside a Markdown table cell: "|" escaped (GitHub keeps it, also inside code spans)
+    and line breaks as <br>, so neither splits the row."""
+    return str(text).replace("|", "\\|").replace("\r\n", "\n").replace("\n", "<br>")
+
+
 def _table_cells(line):
-    return [c.strip() for c in line.strip().strip("|").split("|")]
+    line = line.strip()
+    if line.startswith("|"):
+        line = line[1:]
+    if line.endswith("|") and not line.endswith("\\|"):
+        line = line[:-1]
+    return [c.strip().replace("\\|", "|") for c in re.split(r"(?<!\\)\|", line)]
 
 
 def _heat(pct):
@@ -5552,13 +5757,13 @@ def _heat(pct):
 
 
 def md_table_to_html(block, index):
-    """Render one pipe table. Tables 0, 1 and 2 of the comparison get their own styling."""
+    """Render one pipe table. The tables of the comparison, in order, get their own styling."""
     head = _table_cells(block[0])
     aligns = []
     for c in _table_cells(block[1]):
         left, right = c.startswith(":"), c.endswith(":")
         aligns.append("center" if left and right else "right" if right else "left" if left else "")
-    kind = {0: "ranking", 1: "cutoffs", 2: "tasks"}.get(index)
+    kind = {0: "ranking", 1: "cutoffs", 2: "tasks", 3: "servers", 4: "settings"}.get(index)
 
     def cell(tag, text, col, cls=None, extra=""):
         attrs = ""
@@ -5580,7 +5785,7 @@ def md_table_to_html(block, index):
             cls, extra = None, ""
             if kind == "ranking" and len(cells) >= 12:
                 cls = "rank" if i == 0 else "model" if i == 1 else None
-            elif kind == "cutoffs":
+            elif kind in ("cutoffs", "servers"):
                 cls = "rank" if i == 0 else "model" if i == 1 else None
             elif kind == "tasks":
                 cls = "task" if i == 0 else None
@@ -5686,6 +5891,135 @@ def comparison_html(md):
 """ % (icon, HTML_CSS, md_to_html(md))
 
 
+# Options that pick the model: the model column already names it (the model id is in results.json).
+MODEL_OPTIONS = {"-m", "--model", "-hf", "-hfr", "--hf-repo", "-hff", "--hf-file", "-mu", "--model-url",
+                 "-dr", "--docker-repo"}
+SAMPLING_SHORT = [("temperature", "temp", None), ("top_k", "top_k", None), ("top_p", "top_p", None),
+                  ("min_p", "min_p", None), ("repeat_penalty", "repeat", 1), ("presence_penalty", "presence", 0),
+                  ("frequency_penalty", "frequency", 0)]
+# The server's reasoning_format (/props) is left out: it only says how the reasoning is returned, not
+# whether the model reasons (that is -rea / --reasoning in the server options).
+def option_groups(argv):
+    """Split a command line into the program part and (option, values...) groups."""
+    def is_option(a):
+        return a.startswith("-") and len(a) > 1 and not re.fullmatch(r"-[\d.]+", a)
+    i = 0
+    while i < len(argv) and not is_option(argv[i]):
+        i += 1
+    groups = []
+    for a in argv[i:]:
+        if is_option(a) or not groups:
+            groups.append([a])
+        else:
+            groups[-1].append(a)
+    return [os.path.basename(argv[0])] + argv[1:i] if argv else [], [tuple(g) for g in groups]
+
+
+def fmt_sampling(sampling):
+    """Server sampling defaults, two per line; penalties are left out when they are off."""
+    out = []
+    for key, short, neutral in SAMPLING_SHORT:
+        if key not in sampling:
+            continue
+        v = sampling[key]
+        if neutral is not None and v == neutral:
+            continue
+        out.append("%s %s" % (short, ("%g" % round(v, 4)) if isinstance(v, float) else v))
+    # Two values per line keep the column narrow.
+    return "<br>".join(", ".join(out[i:i + 2]) for i in range(0, len(out), 2)) or "-"
+
+
+def last_session_only(meta, results):
+    """True when no record names its session (older runs): only the last build is known."""
+    return [b for b, _ in answers_by_build(meta, results)] == ["unknown (older run)"]
+
+
+def fmt_builds(meta, results, mark_last=True):
+    builds = answers_by_build(meta, results)
+    if last_session_only(meta, results):
+        last = short_build(meta["server"].get("build_info"))
+        if not last:
+            return "not recorded"
+        return "%s (last session only)" % last if mark_last else last
+    if len(builds) == 1:
+        return builds[0][0]
+    return "<br>".join("%s (%d answers)" % kv for kv in builds)
+
+
+def server_section(metas, records):
+    """Model files, server settings and benchmark options of every ranked model."""
+    # When every run only knows the build of its last session, say it once in the notes.
+    all_last = all(last_session_only(m, r) for m, r in zip(metas, records))
+    L = ["", "## Server and settings", "",
+         "Columns # match the main table.", "",
+         "| # | Model | Params | Size | Context | Server sampling | llama.cpp | Server options |",
+         "|---:|---|---:|---:|---:|---|---|---|"]
+    for i, (meta, results) in enumerate(zip(metas, records), 1):
+        srv = meta["server"]
+        if srv.get("launch"):
+            _, groups = option_groups(srv["launch"])
+            opts = "`%s`" % md_cell(shell_join([a for g in groups if g[0] not in MODEL_OPTIONS for a in g]))
+            launches = set(json.dumps(s.get("launch")) for s in meta.get("sessions") or [] if s.get("launch"))
+            if len(launches) > 1:
+                opts += " (changed between sessions; last shown)"
+        else:
+            opts = "not recorded"
+        L.append("| %d | %s | %s | %s | %s | %s | %s | %s |" % (
+            i, meta["name"],
+            "%.1fB" % (srv["n_params"] / 1e9) if srv.get("n_params") else "-",
+            "%.1f GB" % (srv["size"] / 1e9) if srv.get("size") else "-",
+            srv.get("n_ctx") or "-", fmt_sampling(srv.get("sampling") or {}),
+            fmt_builds(meta, results, not all_last), opts))
+    notes = ["> [!note]",
+             "> **Server sampling**: defaults reported by the server (`/props`); penalties are not shown "
+             "when off.",
+             ">",
+             "> **Server options**: the options of the command that started the server, without the model; "
+             "they are read from the local process, so they are not recorded for a remote server.",
+             ">",
+             "> **llama.cpp**: the build number. %s" % (
+                 "Every run above recorded only the build of its last session (older runs did not "
+                 "record the build of each answer)." if all_last else
+                 "With several builds, the answers of each are counted." + (
+                     " Older runs marked \"last session only\" did not record the build of each answer."
+                     if any(last_session_only(m, r) for m, r in zip(metas, records)) else "")),
+             ">",
+             "> Machine and toolchains below are those of each run's last session."]
+    L += [""] + notes
+
+    def same_or_split(fn):
+        values = {}
+        for i, meta in enumerate(metas, 1):
+            values.setdefault(fn(meta), []).append("#%d" % i)
+        values = {md_cell(v): r for v, r in values.items()}
+        if len(values) == 1:
+            return next(iter(values))
+        return "<br>".join("%s (%s)" % (v, ", ".join(ranks)) for v, ranks in values.items())
+
+    settings = [
+        ("Base seed (+ run number)", lambda m: str(m["seed"])),
+        ("Max tokens", lambda m: str(m["max_tokens"])),
+        ("Time per answer", lambda m: fmt_secs(m["task_timeout"])),
+        ("Time-limit scale", lambda m: "%.2f" % m["scale"]),
+        ("Request overrides", lambda m: json.dumps(m["overrides"]) if m.get("overrides") else "none"),
+        ("System prompt", lambda m: "not recorded" if "system" not in m else
+         "`%s`" % m["system"] if m["system"] else "none"),
+        ("Loop detection", lambda m: "not recorded" if "loop_detection" not in m else
+         "on" if m["loop_detection"] else "off"),
+        ("Machine", lambda m: re.sub(r"\s*\|\s*", ", ", m.get("machine") or "?")),
+    ]
+    L += ["", "| Benchmark setting | Value |", "|---|---|"]
+    L += ["| %s | %s |" % (label, same_or_split(fn)) for label, fn in settings]
+    langs = []
+    for meta in metas:
+        for k in meta.get("toolchains") or {}:
+            if k not in langs:
+                langs.append(k)
+    L += ["| %s | %s |" % (LANG_LABEL.get(k, k), same_or_split(lambda m: (m.get("toolchains") or {}).get(k, "-")))
+          for k in langs]
+    return L
+
+
 def compare(out_dir, show_all=False):
     """Build a ranking from every results.json found under out_dir."""
     found = []
@@ -5700,7 +6034,7 @@ def compare(out_dir, show_all=False):
         print("No results found under %s" % out_dir)
         return 1
     # A migrated run keeps the date of its source: the higher version is the later one.
-    found.sort(key=lambda d: (d["meta"]["date"], beta_number(d["meta"].get("version")) or 0))
+    found.sort(key=lambda d: (d["meta"]["date"], version_key(d["meta"].get("version"))))
     if not show_all:
         latest = {}
         for d in found:
@@ -5718,6 +6052,7 @@ def compare(out_dir, show_all=False):
         rows.append((d["meta"], aggregate(d["results"], ordered)))
         extras.append(cutoff_stats(d["results"]))
     order = sorted(range(len(rows)), key=lambda i: -rows[i][1]["final"])
+    records = [found[i]["results"] for i in order]
     rows = [rows[i] for i in order]
     extras = [extras[i] for i in order]
     cats = ["write", "bugfix", "optimize", "sql"]
@@ -5767,7 +6102,7 @@ def compare(out_dir, show_all=False):
         L += ["", "**Warning: these results come from different benchmark versions (%s). Tasks, tests "
                   "or limits may differ between versions, so the scores are not directly comparable.**"
                   % ", ".join(versions)]
-    # Runs made since Beta 28 store a hash per task: name the tasks that were not the same for all.
+    # Runs store a hash per task: name the tasks that were not the same for all.
     by_hash = {}
     for i, (meta, _) in enumerate(rows, 1):
         for tid, h in (meta.get("task_hashes") or {}).items():
@@ -5808,7 +6143,8 @@ def compare(out_dir, show_all=False):
         L.append("| %s | %s |" % (t["id"], " | ".join(cells)))
     L += ["", "> [!note]",
           "> With one run per task, differences of a few points between two models are within "
-          "sampling noise; use `--runs 5` (or more) and compare the mean and the standard deviation.", ""]
+          "sampling noise; use `--runs 5` (or more) and compare the mean and the standard deviation."]
+    L += server_section([meta for meta, _ in rows], records) + [""]
     text = "\n".join(L)
     path = os.path.join(out_dir, "comparison.md")
     with open(path, "w", encoding="utf-8") as f:
@@ -5862,7 +6198,7 @@ def parse_args(argv):
                    help="with --records: delete every record of the given runs (the k of --runs) so that "
                         "--resume asks them again, e.g. 6 or 6-10")
     p.add_argument("--migrate", metavar="DIR",
-                   help="copy the run in DIR, made by an older compatible version, to DIR-betaN "
+                   help="copy the run in DIR, made by an older compatible version, to DIR-vVERSION "
                         "without the records of the tasks that changed since, and exit; then "
                         "--resume the copy to ask only those again")
     p.add_argument("--selftest", action="store_true", help="validate toolchains and tasks with the reference solutions (no model)")
@@ -5950,7 +6286,7 @@ def migrate_cmd(run_dir):
         return 2
     old_version = data["meta"].get("version", "unknown")
     same_group = version_group(old_version) == version_group(VERSION)
-    # Runs made since Beta 28 know what each task asked: a changed hash is redone too.
+    # Runs that store task hashes know what each task asked: a changed hash is redone too.
     stored_hashes = data["meta"].get("task_hashes") or {}
     by_id = {t["id"]: t for t in TASKS}
     changed = {tid for tid, h in stored_hashes.items()
@@ -5961,12 +6297,14 @@ def migrate_cmd(run_dir):
         print("%s was made by codebench %s, which is compatible with %s: nothing to migrate."
               % (run_dir, old_version, VERSION))
         return 0
-    if not same_group and beta_number(old_version) not in MIGRATE_FROM:
-        print("Cannot migrate %s: codebench %s can only migrate runs of Beta %s, and this one "
-              "was made by %s." % (run_dir, VERSION, ", ".join(map(str, MIGRATE_FROM)), old_version))
+    if not same_group and old_version not in MIGRATE_FROM:
+        print("Cannot migrate %s: codebench %s can only migrate runs of %s, and this one "
+              "was made by %s." % (run_dir, VERSION, ", ".join(MIGRATE_FROM) or "no older version",
+                                   old_version))
         return 2
-    # A copy that was already migrated keeps one suffix: DIR-beta19 becomes DIR-beta20.
-    dest = "%s-beta%d" % (re.sub(r"-beta\d+$", "", run_dir.rstrip("/")), beta_number(VERSION))
+    # A copy that was already migrated keeps one suffix: DIR-v1.1 becomes DIR-v1.2.
+    dest = "%s-%s" % (re.sub(r"-v\d+(\.\d+)*$", "", run_dir.rstrip("/")),
+                      version_slug(VERSION))
     if os.path.exists(dest):
         print("Cannot migrate: %s already exists." % dest)
         return 2
@@ -6006,7 +6344,7 @@ def select_tasks(only):
 
 
 # Settings that change what an answer means: --resume refuses to mix answers made with different
-# values. (label, where the value is stored in meta). Runs made before Beta 24 lack the last
+# values. (label, where the value is stored in meta). Older runs lack the last
 # three keys; a key missing from the stored run is not compared.
 RESUME_SETTINGS = [
     ("model", ("server", "model_id")),
@@ -6054,7 +6392,7 @@ def session_info(info, machine, toolchains):
     record can be traced to the server build and machine that produced it."""
     return {"started": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "version": VERSION,
             "build": info.get("build_info"), "model_path": info.get("model_path"),
-            "machine": machine, "toolchains": toolchains}
+            "launch": info.get("launch"), "machine": machine, "toolchains": toolchains}
 
 
 def main(argv=None):
@@ -6179,7 +6517,7 @@ def main(argv=None):
         for tid, h in meta["task_hashes"].items():
             if stored_hashes.get(tid, h) != h:
                 diffs.append("task %s changed (hash %s -> %s)" % (tid, stored_hashes[tid], h))
-        # The stored hashes win (with --force too); runs made before Beta 28 adopt the current ones.
+        # The stored hashes win (with --force too); older runs without hashes adopt the current ones.
         meta["task_hashes"].update(stored_hashes)
         if diffs:
             print("The stored run in %s was made with other settings or tasks:\n%s"
@@ -6192,14 +6530,18 @@ def main(argv=None):
                   "this session's differences are recorded in meta.sessions.")
         sessions = old["meta"].get("sessions") or []
         if not sessions:
-            # Runs made before Beta 24 kept only the settings of their last session.
+            # Older runs without sessions kept only the settings of their last session.
             sessions = [dict(session_info(old["meta"].get("server") or {}, old["meta"].get("machine"),
                                           old["meta"].get("toolchains")),
                              started=None, version=old["meta"].get("version"), legacy=True)]
-        if sessions[-1].get("build") != info.get("build_info"):
+        if short_build(sessions[-1].get("build")) != info.get("build_info"):
             print("Note: the llama.cpp build changed since the last session (%s -> %s); every "
                   "record keeps the session it came from." % (sessions[-1].get("build"),
                                                                 info.get("build_info")))
+        last_launch = sessions[-1].get("launch")
+        if last_launch and info.get("launch") and last_launch != info["launch"]:
+            print("Note: the server was started with other options since the last session; every "
+                  "record keeps the session it came from.")
         if old["meta"].get("migrated_from"):
             meta["migrated_from"] = old["meta"]["migrated_from"]
     sessions.append(session_info(info, machine, toolchains))
