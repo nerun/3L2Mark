@@ -62,10 +62,10 @@ import zlib
 from fractions import Fraction
 from html import escape as html_escape
 
-VERSION = "1.0 Beta 26"
+VERSION = "1.0 Beta 27"
 # Compatibility with codebench.py Beta engines: Beta numbers whose tasks, tests, prompts and
 # weights are the same as in this version, so their scores can be mixed and compared.
-COMPAT = [18, 19, 20, 21, 22, 23, 24, 25, 26]
+COMPAT = [18, 19, 20, 21, 22, 23, 24, 25, 26, 27]
 # --migrate: runs made by these Beta versions can be brought to this version, because only the
 # tasks in MIGRATE_REDO changed since then. Their records are dropped and --resume asks them again.
 MIGRATE_FROM = [13, 14, 15, 16, 17]
@@ -328,7 +328,8 @@ def build_program(lang, code, workdir, tc):
         rc, log = _run_tool([sys.executable, "-c",
                              "import sys;compile(open(sys.argv[1],encoding='utf-8').read(),"
                              "'prog.py','exec')", src], workdir)
-        return Built(rc == 0, log, [sys.executable, "prog.py"])
+        # -I: no user site-packages, no PYTHON* variables, no script folder on sys.path.
+        return Built(rc == 0, log, [sys.executable, "-I", "prog.py"])
 
     if lang in ("c", "cpp"):
         ext, std = ("c", "-std=gnu17") if lang == "c" else ("cpp", "-std=gnu++20")
