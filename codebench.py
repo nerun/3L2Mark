@@ -62,10 +62,10 @@ import zlib
 from fractions import Fraction
 from html import escape as html_escape
 
-VERSION = "1.0 Beta 23"
+VERSION = "1.0 Beta 24"
 # Compatibility with codebench.py Beta engines: Beta numbers whose tasks, tests, prompts and
 # weights are the same as in this version, so their scores can be mixed and compared.
-COMPAT = [18, 19, 20, 21, 22, 23]
+COMPAT = [18, 19, 20, 21, 22, 23, 24]
 # --migrate: runs made by these Beta versions can be brought to this version, because only the
 # tasks in MIGRATE_REDO changed since then. Their records are dropped and --resume asks them again.
 MIGRATE_FROM = [13, 14, 15, 16, 17]
@@ -1061,7 +1061,6 @@ task(id="py_write_semver", lang="python", category="write",
 
 
 # ---- C++: limit order book -------------------------------------------------
-# The reference and the solution also implement a CANCEL command that the task no longer has.
 
 ORDERBOOK_SPEC = r"""Write a limit order book matching engine.
 
@@ -1129,14 +1128,6 @@ def ref_orderbook(inp):
                 live[oid] = [side, price, qty]
                 heapq.heappush(heaps[side], (-price if side == "B" else price, seq, oid))
                 level[side][price] = level[side].get(price, 0) + qty
-        elif p[0] == "CANCEL":
-            oid = int(p[1])
-            if oid in live:
-                r = live.pop(oid)
-                level[r[0]][r[1]] -= r[2]
-                out.append("CANCELLED %d" % oid)
-            else:
-                out.append("NOT_FOUND %d" % oid)
         elif p[0] == "TOP":
             b, s = best("B"), best("S")
             bs = "%d %d" % (-b[0], level["B"][-b[0]]) if b else "- -"
@@ -1148,7 +1139,6 @@ def ref_orderbook(inp):
 def _orderbook_random(seed, n, spread, deep=False):
     r = Rng(seed)
     lines = []
-    ids = []
     next_id = 1
     mid = 50000
     for i in range(n):
@@ -1158,7 +1148,6 @@ def _orderbook_random(seed, n, spread, deep=False):
             side = "BUY" if r.chance(50) else "SELL"
             price = mid - r.randint(1, spread) if side == "BUY" else mid + r.randint(1, spread)
             lines.append("%s %d %d %d" % (side, next_id, price, r.randint(1, 1000)))
-            ids.append(next_id)
             next_id += 1
         elif x <= 62:
             side = "BUY" if r.chance(50) else "SELL"
@@ -1167,7 +1156,6 @@ def _orderbook_random(seed, n, spread, deep=False):
             if deep:
                 price = mid + r.randint(-40, 40)
             lines.append("%s %d %d %d" % (side, next_id, max(1, price), r.randint(1, 1000)))
-            ids.append(next_id)
             next_id += 1
         else:
             lines.append("TOP")
@@ -1207,7 +1195,7 @@ def orderbook_tests():
 
 ORDERBOOK_SOLUTION = r'''#include <bits/stdc++.h>
 using namespace std;
-struct Order { int side; long long price; long long qty; list<int>::iterator it; };
+struct Order { long long qty; };
 int main() {
     ios::sync_with_stdio(false);
     cin.tie(nullptr);
@@ -1239,20 +1227,9 @@ int main() {
             if (qty > 0) {
                 auto &l = book[side][price];
                 l.push_back(id);
-                live[id] = Order{side, price, qty, prev(l.end())};
+                live[id] = Order{qty};
                 lvl[side][price] += qty;
             }
-        } else if (cmd == "CANCEL") {
-            int id; cin >> id;
-            auto f = live.find(id);
-            if (f == live.end()) { out += "NOT_FOUND " + to_string(id) + "\n"; continue; }
-            Order o = f->second;
-            auto lv = book[o.side].find(o.price);
-            lv->second.erase(o.it);
-            lvl[o.side][o.price] -= o.qty;
-            if (lv->second.empty()) { book[o.side].erase(lv); lvl[o.side].erase(o.price); }
-            live.erase(f);
-            out += "CANCELLED " + to_string(id) + "\n";
         } else if (cmd == "TOP") {
             out += "TOP ";
             if (book[0].empty()) out += "- -";
@@ -1772,7 +1749,6 @@ task(id="php_write_csv", lang="php", category="write",
      spec=CSV_SPEC, tests=csv_tests, solution=CSV_SOLUTION)
 
 
-# The reference and the solution also implement a power operator (^) that the task no longer has.
 # ---- Java: exact rational calculator --------------------------------------
 
 RATIONAL_SPEC = r"""Write an exact rational-number calculator.
@@ -1798,7 +1774,7 @@ class _RatError(Exception):
 
 
 def _rat_eval(src):
-    toks = re.findall(r"\d+|[-+*/^()]", src)
+    toks = re.findall(r"\d+|[-+*/()]", src)
     pos = [0]
 
     def peek():
@@ -1833,19 +1809,7 @@ def _rat_eval(src):
         if peek() == "-":
             take()
             return -unary()
-        return power()
-
-    def power():
-        base = atom()
-        if peek() == "^":
-            take()
-            e = unary()
-            assert e.denominator == 1 and abs(e) <= 64, "bad generated exponent"
-            e = int(e)
-            if e < 0 and base == 0:
-                raise _RatError()
-            return base ** e
-        return base
+        return atom()
 
     def atom():
         t = take()
@@ -1955,10 +1919,6 @@ public class Main {
         Q mul(Q o) { return new Q(n.multiply(o.n), d.multiply(o.d)); }
         Q div(Q o) { return new Q(n.multiply(o.d), d.multiply(o.n)); }
         Q neg() { return new Q(n.negate(), d); }
-        Q pow(int e) {
-            if (e >= 0) return new Q(n.pow(e), d.pow(e));
-            return new Q(d.pow(-e), n.pow(-e));
-        }
     }
     static void ws() { while (p < s.length() && (s.charAt(p) == ' ' || s.charAt(p) == '\t' || s.charAt(p) == '\r')) p++; }
     static char peek() { ws(); return p < s.length() ? s.charAt(p) : '\0'; }
@@ -1982,12 +1942,7 @@ public class Main {
     }
     static Q unary() {
         if (peek() == '-') { p++; return unary().neg(); }
-        return power();
-    }
-    static Q power() {
-        Q b = atom();
-        if (peek() == '^') { p++; Q e = unary(); return b.pow(e.n.intValueExact()); }
-        return b;
+        return atom();
     }
     static Q atom() {
         char c = peek();
@@ -5159,6 +5114,19 @@ def fmt_secs(s):
     return "%ds" % s
 
 
+def answers_by_build(meta, results):
+    """[(llama.cpp build, number of answers)] in order of first use. Records made before Beta 24
+    carry no session: their build is unknown."""
+    sessions = meta.get("sessions") or []
+    counts = {}
+    for r in results:
+        s = r.get("session")
+        build = (sessions[s].get("build") or "unknown") if s is not None and s < len(sessions) \
+            else "unknown (before Beta 24)"
+        counts[build] = counts.get(build, 0) + 1
+    return list(counts.items())
+
+
 def write_report(path, meta, results, tasks):
     agg = aggregate(results, tasks)
     L = []
@@ -5194,7 +5162,10 @@ def write_report(path, meta, results, tasks):
     if meta["server"].get("sampling"):
         add("| Server sampling defaults | %s |" % ", ".join(
             "%s=%s" % kv for kv in sorted(meta["server"]["sampling"].items())))
-    if meta["server"].get("build_info"):
+    builds = answers_by_build(meta, results)
+    if len(builds) > 1:
+        add("| llama.cpp build (answers) | %s |" % ", ".join("%s (%d)" % kv for kv in builds))
+    elif meta["server"].get("build_info"):
         add("| llama.cpp build | %s |" % meta["server"]["build_info"])
     add("| Request overrides | %s |" % (json.dumps(meta["overrides"]) if meta["overrides"] else "none (server defaults)"))
     add("| Runs per task / base seed | %d / %d |" % (meta["runs"], meta["seed"]))
@@ -5774,6 +5745,9 @@ def parse_args(argv):
     p.add_argument("--skip-missing", action="store_true", help="skip languages whose toolchain is missing instead of aborting")
     p.add_argument("--keep-work", action="store_true", help="keep the build folder of every answer inside the results folder")
     p.add_argument("--resume", metavar="DIR", help="continue an interrupted run stored in DIR")
+    p.add_argument("--force", action="store_true",
+                   help="with --resume: continue even if the model or the settings differ from the "
+                        "stored run (the differences are printed)")
     p.add_argument("--records", metavar="DIR",
                    help="list the stored records of the run in DIR, one line each, and exit")
     p.add_argument("--remove", metavar="LIST",
@@ -5917,6 +5891,58 @@ def select_tasks(only):
     return [t for t in TASKS if any(k == t["id"] or k in t["id"] for k in keys)]
 
 
+# Settings that change what an answer means: --resume refuses to mix answers made with different
+# values. (label, where the value is stored in meta). Runs made before Beta 24 lack the last
+# three keys; a key missing from the stored run is not compared.
+RESUME_SETTINGS = [
+    ("model", ("server", "model_id")),
+    ("server sampling", ("server", "sampling")),
+    ("request overrides", ("overrides",)),
+    ("seed", ("seed",)),
+    ("max tokens", ("max_tokens",)),
+    ("time per answer", ("task_timeout",)),
+    ("time-limit scale", ("scale",)),
+    ("system prompt", ("system",)),
+    ("loop detection", ("loop_detection",)),
+    ("C# target", ("csharp_target",)),
+]
+
+
+def _meta_get(meta, path, default=None):
+    for key in path:
+        if not isinstance(meta, dict) or key not in meta:
+            return default
+        meta = meta[key]
+    return meta
+
+
+def resume_differences(old_meta, new_meta, keep_old=False):
+    """Settings that differ between a stored run and the current session, as printable lines.
+    keep_old: write the stored values back into new_meta, so that the run keeps the settings it
+    was made with (--force) and the next resume still compares against them."""
+    missing = object()
+    out = []
+    for label, path in RESUME_SETTINGS:
+        old, new = _meta_get(old_meta, path, missing), _meta_get(new_meta, path)
+        if old is missing or old == new:
+            continue
+        out.append("%s: %s -> %s" % (label, json.dumps(old), json.dumps(new)))
+        if keep_old:
+            target = new_meta
+            for key in path[:-1]:
+                target = target.setdefault(key, {})
+            target[path[-1]] = old
+    return out
+
+
+def session_info(info, machine, toolchains):
+    """What may legitimately change between sessions of one run: kept per session so that every
+    record can be traced to the server build and machine that produced it."""
+    return {"started": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "version": VERSION,
+            "build": info.get("build_info"), "model_path": info.get("model_path"),
+            "machine": machine, "toolchains": toolchains}
+
+
 def main(argv=None):
     args = parse_args(argv if argv is not None else sys.argv[1:])
     if args.compare or args.compare_all:
@@ -6018,19 +6044,59 @@ def main(argv=None):
 
     plan = [(t, k) for k in range(1, args.runs + 1) for t in tasks]
     done = set((r["task"], r["run"]) for r in results)
+    toolchains = {l: tc[l]["desc"] + (" + ASan/UBSan" if tc[l].get("san") else "")
+                  for l in needed if tc[l]["ok"]}
+    machine = machine_info()
     meta = {
-        "name": name, "date": date, "url": server.url, "server": info, "overrides": extra,
+        "name": name, "date": date, "url": server.url, "server": dict(info), "overrides": extra,
         "runs": args.runs, "seed": args.seed, "max_tokens": args.max_tokens,
-        "task_timeout": args.task_timeout, "scale": args.time_scale, "machine": machine_info(),
-        "toolchains": {l: tc[l]["desc"] + (" + ASan/UBSan" if tc[l].get("san") else "")
-                       for l in needed if tc[l]["ok"]},
+        "task_timeout": args.task_timeout, "scale": args.time_scale, "machine": machine,
+        "toolchains": toolchains,
         "skipped_langs": [LANG_LABEL[l] for l in missing], "planned": len(plan), "version": VERSION,
+        "system": args.system, "loop_detection": not args.no_loop_detection,
+        "csharp_target": tc["csharp"].get("target") if "csharp" in toolchains else None,
     }
-    if args.resume and old["meta"].get("migrated_from"):
-        meta["migrated_from"] = old["meta"]["migrated_from"]
+    sessions = []
+    if args.resume:
+        diffs = resume_differences(old["meta"], meta, keep_old=args.force)
+        if diffs:
+            print("The stored run in %s was made with other settings:\n%s"
+                  % (run_dir, "\n".join("  " + d for d in diffs)))
+            if not args.force:
+                print("Answers made with different settings must not be mixed in one run. Load the "
+                      "right model and options, or add --force to continue anyway.")
+                return 2
+            print("WARNING: continuing because of --force. The run keeps its stored settings; "
+                  "this session's differences are recorded in meta.sessions.")
+        sessions = old["meta"].get("sessions") or []
+        if not sessions:
+            # Runs made before Beta 24 kept only the settings of their last session.
+            sessions = [dict(session_info(old["meta"].get("server") or {}, old["meta"].get("machine"),
+                                          old["meta"].get("toolchains")),
+                             started=None, version=old["meta"].get("version"), legacy=True)]
+        if sessions[-1].get("build") != info.get("build_info"):
+            print("Note: the llama.cpp build changed since the last session (%s -> %s); every "
+                  "record keeps the session it came from." % (sessions[-1].get("build"),
+                                                                info.get("build_info")))
+        if old["meta"].get("migrated_from"):
+            meta["migrated_from"] = old["meta"]["migrated_from"]
+    sessions.append(session_info(info, machine, toolchains))
+    if args.resume and diffs:
+        sessions[-1]["forced"] = diffs
+    meta["sessions"] = sessions
+    session = len(sessions) - 1
+
+    current = {key: meta[key] for key in ("url", "server", "machine", "toolchains")}
+    stored = old["meta"] if args.resume else {}
 
     def save(partial):
         meta["partial"] = partial
+        # A session that produced no answer (a resume with nothing left to ask) is not kept.
+        used = any(r.get("session") == session for r in results)
+        meta["sessions"] = sessions if used else sessions[:-1]
+        # Nor does it replace the server, machine and toolchains of the stored run.
+        for key in current:
+            meta[key] = stored[key] if not used and key in stored else current[key]
         slim = []
         for r in results:
             slim.append({k: v for k, v in r.items() if k != "code"})
@@ -6076,7 +6142,7 @@ def main(argv=None):
                    "sql": "sql"}[t["lang"]]
             with open(stem + "." + ext, "w", encoding="utf-8") as f:
                 f.write(res["code"])
-            rec = {"task": t["id"], "run": k, "score": res["score"], "passed": res["passed"],
+            rec = {"task": t["id"], "run": k, "session": session, "score": res["score"], "passed": res["passed"],
                    "total": res["total"], "compiled": res["compiled"], "compile_log": res["compile_log"],
                    "warnings": res["warnings"], "extraction": res["extraction"], "tests": res["tests"],
                    "gen": {kk: gen[kk] for kk in ("seconds", "completion_tokens", "prompt_tokens", "tps",

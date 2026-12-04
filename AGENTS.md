@@ -23,7 +23,7 @@ python3 codebench.py --list                # task ids, languages, categories
 python3 codebench.py                       # full run against the server
 python3 codebench.py --runs 3              # mean of 3 answers per task, reports the standard deviation
 python3 codebench.py --compare             # ranking of all stored results
-python3 codebench.py --resume results/<model>/<timestamp>
+python3 codebench.py --resume results/<model>/<timestamp>   # refuses other model/settings; --force overrides
 python3 codebench.py --migrate results/<model>/<timestamp>   # copy to <timestamp>-betaN without the changed tasks
 ```
 
@@ -120,11 +120,12 @@ Program tasks are stdin/stdout programs. Expected outputs are computed at run ti
 
 `results/<model>/<timestamp>/` holds `results.json` (meta + per task-run records), `report.md`, and `answers/<task>_run<k>.md|.<ext>` (prompt, reasoning, answer, extracted code). `--compare` and `--resume` read `results.json`; keep it backward compatible or bump `VERSION`.
 
+**Provenance.** `meta.sessions` lists every session that produced answers (start time, version, llama.cpp build, model path, machine, toolchains); each record's `session` is its index there. Records made before Beta 24 have no `session` (build unknown), and the first entry of an older run (`legacy: true`) only describes its last session. The top-level `meta` keeps the run's settings: `--resume` compares them (`RESUME_SETTINGS`: model, server sampling, overrides, seed, max tokens, time per answer, time scale, system prompt, loop detection, C# target) and refuses a mismatch unless `--force`, which keeps the stored values and records the differences in the session (`forced`). A changed build is allowed and noted; `report.md` then counts answers per build. Changing `--runs` is allowed (that is how a run grows from 5 to 10).
+
 ## Known limitations
 
 - Single-shot only: no repair round after a compile error.
 - Model-written code runs with the user's privileges (temporary directory, time and memory limits, no sandbox).
-- `--resume` trusts the current command-line options instead of the stored ones.
 
 ## Versioning
 
