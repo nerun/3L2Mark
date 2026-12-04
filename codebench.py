@@ -43,7 +43,9 @@ import argparse
 import bisect
 import ctypes
 import datetime
+import hashlib
 import http.client
+import inspect
 import json
 import math
 import os
@@ -57,15 +59,16 @@ import subprocess
 import sys
 import tempfile
 import time
+import types
 import urllib.parse
 import zlib
 from fractions import Fraction
 from html import escape as html_escape
 
-VERSION = "1.0 Beta 27"
+VERSION = "1.0 Beta 28"
 # Compatibility with codebench.py Beta engines: Beta numbers whose tasks, tests, prompts and
 # weights are the same as in this version, so their scores can be mixed and compared.
-COMPAT = [18, 19, 20, 21, 22, 23, 24, 25, 26, 27]
+COMPAT = [18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28]
 # --migrate: runs made by these Beta versions can be brought to this version, because only the
 # tasks in MIGRATE_REDO changed since then. Their records are dropped and --resume asks them again.
 MIGRATE_FROM = [13, 14, 15, 16, 17]
@@ -4950,6 +4953,61 @@ def task_reference(t):
     return sol() if callable(sol) else sol
 
 
+# The generic SQL grading engine. Like grade_program for program tasks, it is not part of a task
+# hash: a change here is a grading change, judged by hand (COMPAT, MIGRATE_FROM).
+SQL_ENGINE = {"R", "check_steps", "grade_behaviour", "grade_query", "norm_rows", "run_script",
+              "run_steps", "shorten", "sql_connect", "sql_fetch", "sql_guard", "sql_head",
+              "sql_statements", "_sql_authorizer"}
+
+
+def _code_names(code):
+    out = set(code.co_names)
+    for c in code.co_consts:
+        if isinstance(c, types.CodeType):
+            out |= _code_names(c)
+    return out
+
+
+def _sql_task_source(grade):
+    """Source of a SQL grade function and of every module-level function, class and constant it
+    reaches (its data sets, schemas and generators), without the generic engine."""
+    module = sys.modules[grade.__module__]
+    parts, seen, todo = {}, set(), [grade.__name__]
+    while todo:
+        name = todo.pop()
+        if name in seen or name in SQL_ENGINE or not hasattr(module, name):
+            continue
+        seen.add(name)
+        value = getattr(module, name)
+        if isinstance(value, (types.FunctionType, type)) and value.__module__ == module.__name__:
+            parts[name] = inspect.getsource(value)
+            codes = [value.__code__] if isinstance(value, types.FunctionType) else \
+                [v.__code__ for v in vars(value).values() if isinstance(v, types.FunctionType)]
+            for code in codes:
+                todo.extend(_code_names(code))
+        elif isinstance(value, (str, bytes, int, float, list, tuple, dict)):
+            parts[name] = repr(value)
+    return "\n".join("%s\n%s" % kv for kv in sorted(parts.items()))
+
+
+def task_hash(t, csharp_target=None):
+    """Fingerprint of what a task asks and checks: the prompt, plus every test (input, expected
+    output, limit, weight) of a program task or the task's own grading code of a SQL task. Two
+    runs whose hashes match for a task graded it the same way, whatever their versions."""
+    h = hashlib.sha256(build_prompt(t, {"csharp": {"target": csharp_target}}).encode("utf-8"))
+    if "tests" in t:
+        for x in t["tests"]():
+            h.update(repr((x["name"], x["input"], x["expected"], x["limit"], x["weight"],
+                           x["timed"])).encode("utf-8"))
+    else:
+        h.update(_sql_task_source(t["grade"]).encode("utf-8"))
+    return h.hexdigest()[:16]
+
+
+def task_hashes(tasks, csharp_target=None):
+    return {t["id"]: task_hash(t, csharp_target) for t in tasks}
+
+
 def selftest_extraction():
     """extract_code on answers with missing, stray or unusual fences. Returns failing case names."""
     f = "```"
@@ -5709,6 +5767,17 @@ def compare(out_dir, show_all=False):
         L += ["", "**Warning: these results come from different benchmark versions (%s). Tasks, tests "
                   "or limits may differ between versions, so the scores are not directly comparable.**"
                   % ", ".join(versions)]
+    # Runs made since Beta 28 store a hash per task: name the tasks that were not the same for all.
+    by_hash = {}
+    for i, (meta, _) in enumerate(rows, 1):
+        for tid, h in (meta.get("task_hashes") or {}).items():
+            by_hash.setdefault(tid, {}).setdefault(h, []).append("#%d" % i)
+    split = ["`%s` (%s)" % (tid, " / ".join(", ".join(ranks) for ranks in groups.values()))
+             for tid, groups in by_hash.items() if len(groups) > 1]
+    if split:
+        L += ["", "**Warning: these tasks were not the same for every model (models grouped by the "
+                  "version of the task they answered): %s. Their scores are not comparable across "
+                  "groups.**" % "; ".join(split)]
     L += ["", "## Cut-offs and finished answers", "",
           "| # | Model | Score | Cut off (%s) | Score of `stop` answers only " % " + ".join("`%s`" % k for k in CUT_OFF) +
           "| Median tokens of `stop` answers |",
@@ -5880,11 +5949,19 @@ def migrate_cmd(run_dir):
         print("Cannot read %s: %s" % (path, e))
         return 2
     old_version = data["meta"].get("version", "unknown")
-    if version_group(old_version) == version_group(VERSION):
+    same_group = version_group(old_version) == version_group(VERSION)
+    # Runs made since Beta 28 know what each task asked: a changed hash is redone too.
+    stored_hashes = data["meta"].get("task_hashes") or {}
+    by_id = {t["id"]: t for t in TASKS}
+    changed = {tid for tid, h in stored_hashes.items()
+               if tid in by_id and task_hash(by_id[tid], data["meta"].get("csharp_target")) != h}
+    redo = [t["id"] for t in TASKS
+            if t["id"] in changed or (not same_group and t["id"] in MIGRATE_REDO)]
+    if same_group and not changed:
         print("%s was made by codebench %s, which is compatible with %s: nothing to migrate."
               % (run_dir, old_version, VERSION))
         return 0
-    if beta_number(old_version) not in MIGRATE_FROM:
+    if not same_group and beta_number(old_version) not in MIGRATE_FROM:
         print("Cannot migrate %s: codebench %s can only migrate runs of Beta %s, and this one "
               "was made by %s." % (run_dir, VERSION, ", ".join(map(str, MIGRATE_FROM)), old_version))
         return 2
@@ -5893,7 +5970,7 @@ def migrate_cmd(run_dir):
     if os.path.exists(dest):
         print("Cannot migrate: %s already exists." % dest)
         return 2
-    prefixes = tuple("%s_run" % tid for tid in MIGRATE_REDO)
+    prefixes = tuple("%s_run" % tid for tid in redo)
 
     def ignore(folder, names):
         skip = {n for n in names if n.startswith(prefixes)}
@@ -5902,17 +5979,20 @@ def migrate_cmd(run_dir):
         return skip
 
     shutil.copytree(run_dir, dest, ignore=ignore)
-    kept = [r for r in data["results"] if r["task"] not in MIGRATE_REDO]
+    kept = [r for r in data["results"] if r["task"] not in redo]
     meta = dict(data["meta"])
     meta["version"] = VERSION
     meta["partial"] = True
-    meta["migrated_from"] = {"version": old_version, "dir": run_dir, "redo": list(MIGRATE_REDO),
+    if stored_hashes:
+        # The redone tasks will be asked again as they are now: --resume stores their new hash.
+        meta["task_hashes"] = {tid: h for tid, h in stored_hashes.items() if tid not in redo}
+    meta["migrated_from"] = {"version": old_version, "dir": run_dir, "redo": redo,
                              "date": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
     write_atomic(os.path.join(dest, "results.json"), json.dumps({"meta": meta, "results": kept}, indent=1))
     write_report(os.path.join(dest, "report.md"), meta, kept, list(TASKS))
     print("Migrated %s (%s) to %s (%s)." % (run_dir, old_version, dest, VERSION))
     print("Kept %d record(s), dropped %d of the changed tasks (%s). The source folder is untouched."
-          % (len(kept), len(data["results"]) - len(kept), ", ".join(MIGRATE_REDO)))
+          % (len(kept), len(data["results"]) - len(kept), ", ".join(redo)))
     print("Ask them again with:  python3 %s --resume %s --runs %s  (same options as the original run)"
           % (sys.argv[0], dest, meta.get("runs", 1)))
     return 0
@@ -6090,14 +6170,22 @@ def main(argv=None):
         "system": args.system, "loop_detection": not args.no_loop_detection,
         "csharp_target": tc["csharp"].get("target") if "csharp" in toolchains else None,
     }
+    # What each task asks and checks; a task whose hash changed must not be resumed.
+    meta["task_hashes"] = task_hashes(tasks, tc["csharp"].get("target"))
     sessions = []
     if args.resume:
         diffs = resume_differences(old["meta"], meta, keep_old=args.force)
+        stored_hashes = old["meta"].get("task_hashes") or {}
+        for tid, h in meta["task_hashes"].items():
+            if stored_hashes.get(tid, h) != h:
+                diffs.append("task %s changed (hash %s -> %s)" % (tid, stored_hashes[tid], h))
+        # The stored hashes win (with --force too); runs made before Beta 28 adopt the current ones.
+        meta["task_hashes"].update(stored_hashes)
         if diffs:
-            print("The stored run in %s was made with other settings:\n%s"
+            print("The stored run in %s was made with other settings or tasks:\n%s"
                   % (run_dir, "\n".join("  " + d for d in diffs)))
             if not args.force:
-                print("Answers made with different settings must not be mixed in one run. Load the "
+                print("Answers made with different settings or tasks must not be mixed in one run. Load the "
                       "right model and options, or add --force to continue anyway.")
                 return 2
             print("WARNING: continuing because of --force. The run keeps its stored settings; "
