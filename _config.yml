@@ -1,0 +1,11 @@
+title: 3L2Mark
+
+# Local files that must not end up in a local build
+exclude:
+  - results/
+  - temp*
+  - tmp*
+  - llama.sh
+  - publish.sh
+  - "Link*"
+  - __pycache__

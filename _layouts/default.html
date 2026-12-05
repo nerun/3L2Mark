@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="author" content="Daniel Dias Rodrigues">
+    <meta name="copyright" content="© 2026 Daniel Dias Rodrigues">
+    <meta name="description" content="3L2Mark compares local LLMs on programming tasks, graded objectively by compiling and running every answer against hidden tests. See the leaderboard.">
+    <meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>{{ page.title | default: site.title }}</title>
+
+    <link rel="icon" type="image/png" href="favicon.png">
+    <link rel="stylesheet" href="main.css">
+    <script src="sidebar-toggle.js" defer></script>
+</head>
+
+<body{% if page.body_class %} class="{{ page.body_class }}"{% endif %}>
+
+<!-- SIDEBAR ---------------------------------------------------------->
+
+    <aside id="sidebar">
+        
+        <figure class="center">
+            <a href="index.html">
+                <img alt="3L2Mark logo" src="favicon.png">
+            </a>
+        </figure>
+
+        <p><a href="index.html">HOME</a></p>
+
+        <p><a href="leaderboard.html">Leaderboard</a></p>
+
+        <h3>User Guide</h3>
+
+        <p><a href="getting-started.html">Getting Started</a></p>
+        <p><a href="running.html">Running the Benchmark</a></p>
+        <p><a href="managing-runs.html">Managing Runs</a></p>
+        <p><a href="results.html">Results and Scoring</a></p>
+        <p><a href="options.html">Command Reference</a></p>
+        
+    </aside>
+
+    <button class="menu-toggle" type="button" aria-label="Open menu" aria-expanded="false">☰</button>
+
+    <div class="{{ page.wrapper | default: 'content' }}">
+
+{{ content }}
+{% unless page.footer == false %}
+        <hr class="dotted">
+
+<!-- FOOTER ----------------------------------------------------------->
+
+        <footer>
+
+            <p style="text-align: center; font-size: small;">
+                &#169; 2026 Daniel Dias Rodrigues &lt;<a href="mailto:danieldiasr@gmail.com?subject=3L2Mark">danieldiasr@gmail.com</a>&gt;
+            </p>
+
+        </footer>
+
+{% endunless %}
+    </div>
+
+</body>
+
+</html>

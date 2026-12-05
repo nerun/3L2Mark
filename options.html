@@ -1,0 +1,63 @@
+---
+layout: default
+title: "Command Reference - 3L2Mark"
+---
+        <header>
+            <h1 style="text-align: center;">Command Reference</h1>
+        </header>
+
+        <hr class="dotted">
+
+        <main>
+
+<p>The same list is printed by <code>python3 codebench.py --help</code>.</p>
+
+<h2>Commands</h2>
+<p>Without any of these, the script runs the benchmark.</p>
+<table>
+<tr><th>Option</th><th>What it does</th></tr>
+<tr><td><code>--list</code></td><td>List the tasks and exit</td></tr>
+<tr><td><code>--selftest</code></td><td>Validate toolchains and tasks with the reference solutions (no model)</td></tr>
+<tr><td><code>--compare</code></td><td>Rank the latest run of each model</td></tr>
+<tr><td><code>--compare-all</code></td><td>Like --compare, but with every stored run</td></tr>
+<tr><td><code>--resume DIR</code></td><td>Continue the run stored in DIR</td></tr>
+<tr><td><code>--records DIR</code></td><td>List the stored records of a run</td></tr>
+<tr><td><code>--migrate DIR</code></td><td>Copy an older run without the answers of changed tasks</td></tr>
+</table>
+
+<h2>Server and model</h2>
+<table>
+<tr><th>Option</th><th>Default</th><th>What it does</th></tr>
+<tr><td><code>--url URL</code></td><td>http://127.0.0.1:9931</td><td>Server base URL</td></tr>
+<tr><td><code>--api-key KEY</code></td><td>LLAMA_API_KEY</td><td>API key, if the server needs one</td></tr>
+<tr><td><code>--name NAME</code></td><td>from the server</td><td>Model name in reports and folders</td></tr>
+<tr><td><code>--temperature N</code></td><td>not sent</td><td>Override the server's temperature</td></tr>
+<tr><td><code>--top-p N</code></td><td>not sent</td><td>Override the server's top_p</td></tr>
+<tr><td><code>--extra-json JSON</code></td><td>none</td><td>JSON object merged into every request</td></tr>
+<tr><td><code>--system TEXT</code></td><td>none</td><td>System prompt</td></tr>
+<tr><td><code>--seed N</code></td><td>1234</td><td>Base seed; run k uses seed+k</td></tr>
+</table>
+
+<h2>Run control</h2>
+<table>
+<tr><th>Option</th><th>Default</th><th>What it does</th></tr>
+<tr><td><code>--runs N</code></td><td>1</td><td>Answers per task</td></tr>
+<tr><td><code>--only LIST</code></td><td>all tasks</td><td>Task ids or substrings, comma-separated</td></tr>
+<tr><td><code>--out DIR</code></td><td>results</td><td>Results folder</td></tr>
+<tr><td><code>--max-tokens N</code></td><td>24576</td><td>Token cap per answer, reasoning included</td></tr>
+<tr><td><code>--task-timeout S</code></td><td>1800</td><td>Seconds allowed per answer</td></tr>
+<tr><td><code>--no-loop-detection</code></td><td>detection on</td><td>Do not stop repeating answers</td></tr>
+<tr><td><code>--time-scale X</code></td><td>1.0</td><td>Multiply the test time limits</td></tr>
+<tr><td><code>--csharp auto|mcs|dotnet</code></td><td>auto</td><td>C# toolchain</td></tr>
+<tr><td><code>--skip-missing</code></td><td>off</td><td>Skip languages without a toolchain</td></tr>
+<tr><td><code>--keep-work</code></td><td>off</td><td>Keep the build folders</td></tr>
+</table>
+
+<h2>With --resume and --records</h2>
+<table>
+<tr><th>Option</th><th>What it does</th></tr>
+<tr><td><code>--force</code></td><td>With --resume: continue despite different settings or tasks</td></tr>
+<tr><td><code>--remove LIST</code></td><td>With --records: delete records by number</td></tr>
+<tr><td><code>--remove-run LIST</code></td><td>With --records: delete every record of the given runs</td></tr>
+</table>
+        </main>

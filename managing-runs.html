@@ -1,0 +1,51 @@
+---
+layout: default
+title: "Managing Runs - 3L2Mark"
+---
+        <header>
+            <h1 style="text-align: center;">Managing Runs</h1>
+        </header>
+
+        <hr class="dotted">
+
+        <main>
+
+<p>Results are saved after every answer, so a run can be interrupted, extended or partly redone. <code>DIR</code> below means a run folder, such as <code>results/MODEL/YYYYMMDD-HHMMSS</code>.</p>
+
+<h2>Resume an interrupted run</h2>
+<p>Press <kbd>Ctrl</kbd>+<kbd>C</kbd> to stop. Continue with the same options as before, including the total number of runs:</p>
+<pre><code>python3 codebench.py --runs 3 --resume DIR</code></pre>
+<p>Answers lost to request errors are asked again. After three failed requests in a row the script stops by itself; fix the server and resume.</p>
+
+<h2>Add more runs</h2>
+<p>To grow a finished run from 5 to 10 answers per task, resume it with the new total. Only runs 6 to 10 are asked:</p>
+<pre><code>python3 codebench.py --runs 10 --resume DIR</code></pre>
+<div class="admonition note">
+<p>Do not start a new run for this: <code>--compare</code> reads only the latest run of each model, so a new folder would replace the old one instead of adding to it.</p>
+</div>
+
+<h2>What must stay the same</h2>
+<p><code>--resume</code> refuses to continue when any of these differ from the stored run:</p>
+<ul>
+<li>model and server sampling settings;</li>
+<li>request overrides, seed and system prompt;</li>
+<li><code>--max-tokens</code>, <code>--task-timeout</code>, <code>--time-scale</code> and loop detection;</li>
+<li>C# target, benchmark version and the content of the tasks.</li>
+</ul>
+<p><code>--force</code> continues despite different settings or tasks and records the differences; it does not override an incompatible benchmark version. A different llama.cpp build or server command is accepted and noted.</p>
+
+<h2>List, remove and redo answers</h2>
+<p>To redo an answer, for example one slowed down by something else on your machine, list the records, remove them by number and resume:</p>
+<pre><code>python3 codebench.py --records DIR
+python3 codebench.py --records DIR --remove 77
+python3 codebench.py --runs 5 --resume DIR</code></pre>
+<p><code>--remove</code> accepts numbers, ranges and lists, such as <code>34-107</code> or <code>3,7,34-107</code>. All numbers refer to the same listing. <code>--remove-run</code> takes the same syntax and removes every answer of whole runs:</p>
+<pre><code>python3 codebench.py --records DIR --remove-run 6-10</code></pre>
+<p>The previous <code>results.json</code> is saved as <code>results.json.bak</code>.</p>
+
+<h2>Migrate to a newer version</h2>
+<p>When a new version changes only some tasks, an old run can be reused. <code>--migrate</code> copies it to <code>DIR-vVERSION</code> without the answers of the changed tasks and leaves the original untouched. Resuming the copy asks only those:</p>
+<pre><code>python3 codebench.py --migrate DIR
+python3 codebench.py --runs 5 --resume DIR-vVERSION</code></pre>
+<p>Not every version can be migrated; the script tells you when it cannot.</p>
+        </main>

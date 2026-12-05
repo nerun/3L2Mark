@@ -1,0 +1,40 @@
+---
+layout: default
+title: "Getting Started - 3L2Mark"
+---
+        <header>
+            <h1 style="text-align: center;">Getting Started</h1>
+        </header>
+
+        <hr class="dotted">
+
+        <main>
+
+<h2>Requirements</h2>
+<ul>
+<li>Linux.</li>
+<li>Python 3, standard library only. Nothing to install with <code>pip</code>.</li>
+<li>A <a href="https://llama.app/">llama.cpp</a> server (v1.0.0 or later) hosting the model.</li>
+<li>The toolchains of the tested languages.</li>
+<li>SQLite 3.35 or later, through Python's built-in <code>sqlite3</code>.</li>
+</ul>
+
+<h2>Install the toolchains</h2>
+<p>On Debian:</p>
+<pre><code>sudo apt update &amp;&amp; sudo apt install -y default-jdk-headless dotnet10 gcc g++ mono-mcs php-cli</code></pre>
+<p>C and C++ answers are also built with AddressSanitizer and UndefinedBehaviorSanitizer. On Debian, <code>gcc</code> and <code>g++</code> already bring them. If they are unavailable, the script says so at start-up and memory errors go undetected.</p>
+
+<h2>Get the script</h2>
+<p>The whole benchmark is one file, <code>codebench.py</code>:</p>
+<pre><code>git clone https://github.com/nerun/3L2Mark.git
+cd 3L2Mark</code></pre>
+
+<h2>Check your machine</h2>
+<p>The self-test needs no model. It compiles and runs the reference solution of every task, which must score 100%, and the original buggy or slow programs, which must score low. It takes about two minutes and must end with <code>Self-test PASSED.</code></p>
+<pre><code>python3 codebench.py --selftest</code></pre>
+<p>C# can be built with .NET or with Mono. To test a specific one, add <code>--csharp dotnet</code> or <code>--csharp mcs</code>.</p>
+
+<div class="admonition caution">
+<p>Code written by the model runs on your machine with your user's privileges. It gets a temporary directory and time and memory limits, but <strong>it is not sandboxed</strong>. Use a container or virtual machine if that is a concern.</p>
+</div>
+        </main>

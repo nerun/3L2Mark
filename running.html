@@ -1,0 +1,63 @@
+---
+layout: default
+title: "Running the Benchmark - 3L2Mark"
+---
+        <header>
+            <h1 style="text-align: center;">Running the Benchmark</h1>
+        </header>
+
+        <hr class="dotted">
+
+        <main>
+
+<h2>Start the server</h2>
+<p>The script talks to <code>http://127.0.0.1:9931</code> by default. For example:</p>
+<pre><code>llama serve -m model.gguf --port 9931 -c 32768</code></pre>
+<p>Use a context of at least 28672 tokens with the default <code>--max-tokens</code> (answer cap plus 4096 for the prompt). With a smaller one the script warns that long answers will be cut off.</p>
+
+<h2>Run</h2>
+<pre><code>python3 codebench.py              # one answer per task
+python3 codebench.py --runs 3     # three answers per task: mean and standard deviation</code></pre>
+<div class="admonition tip">
+<p>With a single run, differences of a few points are sampling noise. Use <code>--runs 3</code> or more, and the same number of runs for every model you compare.</p>
+</div>
+
+<h2>Another address or an API key</h2>
+<pre><code>python3 codebench.py --url http://127.0.0.1:8080
+python3 codebench.py --api-key YOUR_KEY        # or set LLAMA_API_KEY</code></pre>
+
+<h2>Sampling and requests</h2>
+<p>Configure the model on the server. By default the script sends only the seed (base seed plus the run number) and the token cap. Overrides are sent only when you ask for them:</p>
+<pre><code>python3 codebench.py --temperature 0.2 --top-p 0.9
+python3 codebench.py --extra-json '{"reasoning_effort":"high"}'
+python3 codebench.py --system "You are a careful programmer."
+python3 codebench.py --seed 42</code></pre>
+
+<h2>Limits per answer</h2>
+<ul>
+<li><code>--max-tokens</code> (default 24576): token cap, reasoning included.</li>
+<li><code>--task-timeout</code> (default 1800): wall-clock cap in seconds.</li>
+<li>Loop detection: an answer that keeps repeating the same text is stopped early and marked <code>loop</code>. Disable it with <code>--no-loop-detection</code>.</li>
+</ul>
+
+<h2>Slow machines</h2>
+<p><code>--time-scale</code> multiplies the time limits of the tests:</p>
+<pre><code>python3 codebench.py --time-scale 1.5</code></pre>
+
+<h2>Running only some tasks</h2>
+<pre><code>python3 codebench.py --list                    # task ids, languages, categories
+python3 codebench.py --only sql,java_ --out experiments</code></pre>
+<p><code>--only</code> takes task ids or parts of them, separated by commas.</p>
+<div class="admonition warning">
+<p>A run made with <code>--only</code> is not marked as incomplete, and <code>--compare</code> takes the latest run of each model. Keep partial experiments in another folder with <code>--out</code>, so they do not replace a full run in the ranking.</p>
+</div>
+
+<h2>Missing toolchains</h2>
+<p>If a toolchain is missing, the script stops and shows what to install. With <code>--skip-missing</code> it skips those languages instead; the result is marked incomplete and is not comparable with full runs.</p>
+
+<h2>Other options</h2>
+<ul>
+<li><code>--name</code>: model name used in reports and folder names (default: taken from the server).</li>
+<li><code>--keep-work</code>: keep the build folder of every answer, to inspect it (not for SQL).</li>
+</ul>
+        </main>

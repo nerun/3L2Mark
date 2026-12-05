@@ -1,0 +1,55 @@
+---
+layout: default
+title: "Results and Scoring - 3L2Mark"
+---
+        <header>
+            <h1 style="text-align: center;">Results and Scoring</h1>
+        </header>
+
+        <hr class="dotted">
+
+        <main>
+
+<h2>Files of a run</h2>
+<p>Each run is stored in <code>results/MODEL/YYYYMMDD-HHMMSS/</code> (change the base folder with <code>--out</code>):</p>
+<table>
+<tr><th>File</th><th>Content</th></tr>
+<tr><td><code>report.md</code></td><td>Final score, scores by category, language and task, secondary metrics and failed tests</td></tr>
+<tr><td><code>results.json</code></td><td>Settings, sessions and one record per answer</td></tr>
+<tr><td><code>answers/TASK_runK.md</code></td><td>Prompt, reasoning and answer</td></tr>
+<tr><td><code>answers/TASK_runK.EXT</code></td><td>Code extracted from the answer</td></tr>
+</table>
+<div class="admonition note">
+<p><code>results.json</code> also records the machine, toolchains, model path and, for a local server, the command that started it. Values of options named like keys, tokens or passwords are masked. Check these files before sharing them.</p>
+</div>
+
+<h2>Compare models</h2>
+<pre><code>python3 codebench.py --compare         # latest run of each model
+python3 codebench.py --compare-all     # every stored run</code></pre>
+<p>Both write <code>comparison.md</code> and a self-contained <code>comparison.html</code> to the results folder (add <code>--out</code> if you changed it). The report ranks the models, shows cut-off answers and the score per task, and ends with the model files, server settings and benchmark options. It warns when results come from different versions or tasks.</p>
+
+<h2>How the score works</h2>
+<ul>
+<li>A task score is the weight of the tests passed divided by the total weight.</li>
+<li>The final score is the plain mean over all tasks, from 0 to 100.</li>
+<li>With several runs, the report shows the mean and the standard deviation.</li>
+<li>A failed request scores 0 until it is asked again.</li>
+</ul>
+
+<h2>How tests are run</h2>
+<ul>
+<li>Programs read standard input and write standard output, which is compared with the expected output.</li>
+<li>C and C++ correctness tests run on a sanitizer build, so memory errors fail the test.</li>
+<li>Timed tests have their own limits, multiplied by <code>--time-scale</code>, plus a start-up allowance per language.</li>
+<li>After three simple tests time out, the remaining simple tests of that answer are not run.</li>
+</ul>
+
+<h2>Report columns</h2>
+<table>
+<tr><th>Column</th><th>Meaning</th></tr>
+<tr><td>Solved</td><td>Tasks the model got completely right in every run</td></tr>
+<tr><td>Builds</td><td>Answers that compiled, or were accepted by the interpreter; it does not mean the code is correct</td></tr>
+<tr><td>Avg tokens</td><td>Mean tokens generated per answer, cut-off ones included</td></tr>
+<tr><td>Cut off</td><td>Answers not completed: <code>length</code> (token cap), <code>wall-limit</code> (time cap) or <code>loop</code></td></tr>
+</table>
+        </main>
