@@ -266,3 +266,20 @@ th, td {
 th {
     background: #dde1e6;
 }
+
+/* GITHUB LINK ====================================================== */
+.github-link {
+    margin-top: 40px;
+    a {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+    }
+}
+
+#github-stars:not([hidden]) {
+    border: 1px solid currentColor;
+    border-radius: 12px;
+    padding: 1px 8px;
+    font-size: small;
+}
