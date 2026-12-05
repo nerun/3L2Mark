@@ -48,8 +48,8 @@ python3 codebench.py --seed 42</code></pre>
 <pre><code>python3 codebench.py --list                    # task ids, languages, categories
 python3 codebench.py --only sql,java_ --out experiments</code></pre>
 <p><code>--only</code> takes task ids or parts of them, separated by commas.</p>
-<div class="admonition warning">
-<p>A run made with <code>--only</code> is not marked as incomplete, and <code>--compare</code> takes the latest run of each model. Keep partial experiments in another folder with <code>--out</code>, so they do not replace a full run in the ranking.</p>
+<div class="admonition note">
+<p>A run made with <code>--only</code> is marked as incomplete: its score covers only the tasks it answered. <code>--compare</code> prefers the latest complete run of each model, so a partial experiment does not replace a full run in the ranking. To answer the remaining tasks later, use <code>--resume</code> on the same folder without <code>--only</code>.</p>
 </div>
 
 <h2>Missing toolchains</h2>
