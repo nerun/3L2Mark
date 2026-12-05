@@ -66,11 +66,11 @@ import zlib
 from fractions import Fraction
 from html import escape as html_escape
 
-VERSION = "1.0"
+VERSION = "1.0.1"
 # Versions whose tasks, tests, prompts and weights are the same as in this version, so their
 # scores can be mixed and compared. 1.0.x changes leave scores alone (append here); 1.x changes
 # alter them (reset to the new version alone).
-COMPAT = ["1.0"]
+COMPAT = ["1.0", "1.0.1"]
 # --migrate: runs made by these versions can be brought to this version, because only the tasks
 # in MIGRATE_REDO changed since then. Their records are dropped and --resume asks them again.
 MIGRATE_FROM = []
@@ -5413,6 +5413,19 @@ def answers_by_build(meta, results):
     return list(counts.items())
 
 
+def missing_runs(results, runs):
+    """(task, run) pairs of the current task set without a record. A run that misses any of them
+    (--only, --skip-missing, an interruption, --remove) is incomplete."""
+    have = set((r["task"], r["run"]) for r in results)
+    return [(t["id"], k) for k in range(1, runs + 1) for t in TASKS if (t["id"], k) not in have]
+
+
+def is_incomplete(data):
+    meta = data["meta"]
+    return bool(meta.get("partial") or meta.get("skipped_langs")
+                or missing_runs(data["results"], meta.get("runs", 1)))
+
+
 def write_report(path, meta, results, tasks):
     agg = aggregate(results, tasks)
     L = []
@@ -5426,7 +5439,9 @@ def write_report(path, meta, results, tasks):
             len(agg["per_run"]), ", ".join("%.1f" % x for x in agg["per_run"]), agg["stdev"]))
         add("")
     if meta.get("partial"):
-        add("**PARTIAL RESULT: %d of %d task runs were completed.**" % (len(results), meta["planned"]))
+        planned = len(TASKS) * meta.get("runs", 1)
+        add("**PARTIAL RESULT: %d of %d task runs were completed.**" % (
+            planned - len(missing_runs(results, meta.get("runs", 1))), planned))
         add("")
     if meta.get("skipped_langs"):
         add("**Not comparable with full runs: tasks skipped for missing toolchains (%s).**" %
@@ -6036,12 +6051,16 @@ def compare(out_dir, show_all=False):
     # A migrated run keeps the date of its source: the higher version is the later one.
     found.sort(key=lambda d: (d["meta"]["date"], version_key(d["meta"].get("version"))))
     if not show_all:
+        # The latest complete run of each model; an incomplete one only when there is no other.
         latest = {}
         for d in found:
-            latest[d["meta"]["name"]] = d
+            prev = latest.get(d["meta"]["name"])
+            if prev is None or is_incomplete(prev) or not is_incomplete(d):
+                latest[d["meta"]["name"]] = d
         found = list(latest.values())
     by_id = {t["id"]: t for t in TASKS}
     rows, extras = [], []
+    incomplete = [is_incomplete(d) for d in found]
     for d in found:
         tasks = [by_id[r["task"]] for r in d["results"] if r["task"] in by_id]
         seen, ordered = set(), []
@@ -6054,6 +6073,7 @@ def compare(out_dir, show_all=False):
     order = sorted(range(len(rows)), key=lambda i: -rows[i][1]["final"])
     records = [found[i]["results"] for i in order]
     rows = [rows[i] for i in order]
+    incomplete = [incomplete[i] for i in order]
     extras = [extras[i] for i in order]
     cats = ["write", "bugfix", "optimize", "sql"]
     # SQL is both a category and a language with the same tasks: show it once (category).
@@ -6061,7 +6081,7 @@ def compare(out_dir, show_all=False):
     L = ["# 3L2Mark Report — Model comparison results", "",
          "Generated %s from %d result set(s)%s." % (
              datetime.datetime.now().strftime("%Y-%m-%d %H:%M"), len(rows),
-             "" if show_all else " (latest run of each model)"), "",
+             "" if show_all else " (latest complete run of each model, or its latest run if none is complete)"), "",
          "| # | Model | Score | Write | Bugs | Optimize | SQL | " + " | ".join(langs) +
          " | Solved | Builds | tok/s | Avg tokens | Gen time | Runs | Date | Version |",
          "|---:|---|---:|---:|---:|---:|---:|" + "---:|" * len(langs) + "---:|---:|---:|---:|---:|---:|---|---|"]
@@ -6076,7 +6096,7 @@ def compare(out_dir, show_all=False):
         if agg["stdev"] is not None:
             score += " ±%.1f" % agg["stdev"]
         flags = ""
-        if meta.get("partial") or meta.get("skipped_langs"):
+        if incomplete[i - 1]:
             flags = " (incomplete)"
         L.append("| %d | %s%s | %s | %s | %s | %d/%d | %.0f%% | %s | %.0f | %s | %d | %s | %s |" % (
             i, meta["name"], flags, score,
@@ -6504,7 +6524,7 @@ def main(argv=None):
         "runs": args.runs, "seed": args.seed, "max_tokens": args.max_tokens,
         "task_timeout": args.task_timeout, "scale": args.time_scale, "machine": machine,
         "toolchains": toolchains,
-        "skipped_langs": [LANG_LABEL[l] for l in missing], "planned": len(plan), "version": VERSION,
+        "skipped_langs": [LANG_LABEL[l] for l in missing], "planned": len(TASKS) * args.runs, "version": VERSION,
         "system": args.system, "loop_detection": not args.no_loop_detection,
         "csharp_target": tc["csharp"].get("target") if "csharp" in toolchains else None,
     }
@@ -6565,7 +6585,8 @@ def main(argv=None):
         for r in results:
             slim.append({k: v for k, v in r.items() if k != "code"})
         write_atomic(os.path.join(run_dir, "results.json"), json.dumps({"meta": meta, "results": slim}, indent=1))
-        return write_report(os.path.join(run_dir, "report.md"), meta, results, tasks)
+        # Every stored record counts, also those of tasks left out of this session by --only.
+        return write_report(os.path.join(run_dir, "report.md"), meta, results, list(TASKS))
 
     print("\nModel: %s   (server: %s%s)" % (name, server.url,
                                             ", ctx %s" % info["n_ctx"] if info.get("n_ctx") else ""))
@@ -6635,7 +6656,9 @@ def main(argv=None):
         print("\nInterrupted. Continue later with:  python3 %s --resume %s" % (sys.argv[0], run_dir))
         return 130
 
-    agg = save(partial=len(results) < len(plan))
+    # Complete means every task of the benchmark in every run, whatever --only chose this time.
+    left = missing_runs(results, args.runs)
+    agg = save(partial=bool(left))
     lost = sum(1 for r in results if request_failed(r))
     if lost:
         print("\nWARNING: %d request(s) failed and count as 0. Ask them again with:\n"
@@ -6649,6 +6672,11 @@ def main(argv=None):
         print("  %-34s %5.1f" % (label, sc))
     print("  %d of %d tasks solved completely; total time %s" % (
         agg["perfect"], len(agg["tasks"]), fmt_secs(time.monotonic() - t_start)))
+    if left:
+        print("INCOMPLETE: %d of %d task runs are missing; the score covers only the tasks answered. "
+              "--compare prefers a complete run of this model." % (len(left), len(TASKS) * args.runs))
+        if not missing:
+            print("Answer the rest with:  python3 %s --resume %s  (without --only)" % (sys.argv[0], run_dir))
     print("Report: %s" % os.path.join(run_dir, "report.md"))
     print("Compare models with:  python3 %s --compare" % sys.argv[0])
     return 0
