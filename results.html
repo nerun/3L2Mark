@@ -26,7 +26,7 @@ title: "Results and Scoring - 3L2Mark"
 <h2>Compare models</h2>
 <pre><code>python3 codebench.py --compare         # latest complete run of each model
 python3 codebench.py --compare-all     # every stored run</code></pre>
-<p>Both write <code>comparison.md</code> and a self-contained <code>comparison.html</code> to the results folder (add <code>--out</code> if you changed it). The report ranks the models, shows cut-off answers and the score per task, and ends with the model files, server settings and benchmark options. It warns when results come from different versions or tasks. A run that misses any task or run (<code>--only</code>, <code>--skip-missing</code>, an interruption) is marked <em>(incomplete)</em>; <code>--compare</code> shows it only when the model has no complete run.</p>
+<p>Both write <code>comparison.md</code> and a self-contained <code>comparison.html</code> to the results folder (add <code>--out</code> if you changed it). The report ranks the models, shows cut-off answers and the score per task, and ends with the model files, server settings and benchmark options. It warns when results come from different versions or tasks. A run that misses any task or run (<code>--only</code>, <code>--skip-missing</code>, an interruption) is marked <em>(incomplete)</em>, and its <em>Runs</em> column shows how many runs have an answer for every task (<code>4/10</code>); <code>--compare</code> shows it only when the model has no complete run.</p>
 
 <h2>How the score works</h2>
 <ul>
