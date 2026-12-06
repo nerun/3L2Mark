@@ -66,11 +66,11 @@ import zlib
 from fractions import Fraction
 from html import escape as html_escape
 
-VERSION = "1.0.1"
+VERSION = "1.0.2"
 # Versions whose tasks, tests, prompts and weights are the same as in this version, so their
 # scores can be mixed and compared. 1.0.x changes leave scores alone (append here); 1.x changes
 # alter them (reset to the new version alone).
-COMPAT = ["1.0", "1.0.1"]
+COMPAT = ["1.0", "1.0.1", "1.0.2"]
 # --migrate: runs made by these versions can be brought to this version, because only the tasks
 # in MIGRATE_REDO changed since then. Their records are dropped and --resume asks them again.
 MIGRATE_FROM = []
@@ -5420,6 +5420,13 @@ def missing_runs(results, runs):
     return [(t["id"], k) for k in range(1, runs + 1) for t in TASKS if (t["id"], k) not in have]
 
 
+def complete_runs(data):
+    """How many of the run's --runs have a record for every task of the current task set."""
+    runs = data["meta"].get("runs", 1)
+    missing = set(k for _, k in missing_runs(data["results"], runs))
+    return runs - len(missing)
+
+
 def is_incomplete(data):
     meta = data["meta"]
     return bool(meta.get("partial") or meta.get("skipped_langs")
@@ -5997,9 +6004,7 @@ def server_section(metas, records):
                  "record the build of each answer)." if all_last else
                  "With several builds, the answers of each are counted." + (
                      " Older runs marked \"last session only\" did not record the build of each answer."
-                     if any(last_session_only(m, r) for m, r in zip(metas, records)) else "")),
-             ">",
-             "> Machine and toolchains below are those of each run's last session."]
+                     if any(last_session_only(m, r) for m, r in zip(metas, records)) else ""))]
     L += [""] + notes
 
     def same_or_split(fn):
@@ -6032,6 +6037,7 @@ def server_section(metas, records):
                 langs.append(k)
     L += ["| %s | %s |" % (LANG_LABEL.get(k, k), same_or_split(lambda m: (m.get("toolchains") or {}).get(k, "-")))
           for k in langs]
+    L += ["", "> [!note]", "> Machine and toolchains are those of each run's last session."]
     return L
 
 
@@ -6061,6 +6067,7 @@ def compare(out_dir, show_all=False):
     by_id = {t["id"]: t for t in TASKS}
     rows, extras = [], []
     incomplete = [is_incomplete(d) for d in found]
+    complete = [complete_runs(d) for d in found]
     for d in found:
         tasks = [by_id[r["task"]] for r in d["results"] if r["task"] in by_id]
         seen, ordered = set(), []
@@ -6074,6 +6081,7 @@ def compare(out_dir, show_all=False):
     records = [found[i]["results"] for i in order]
     rows = [rows[i] for i in order]
     incomplete = [incomplete[i] for i in order]
+    complete = [complete[i] for i in order]
     extras = [extras[i] for i in order]
     cats = ["write", "bugfix", "optimize", "sql"]
     # SQL is both a category and a language with the same tasks: show it once (category).
@@ -6098,13 +6106,16 @@ def compare(out_dir, show_all=False):
         flags = ""
         if incomplete[i - 1]:
             flags = " (incomplete)"
-        L.append("| %d | %s%s | %s | %s | %s | %d/%d | %.0f%% | %s | %.0f | %s | %d | %s | %s |" % (
+        runs = str(meta["runs"])
+        if complete[i - 1] < meta["runs"]:
+            runs = "%d/%d" % (complete[i - 1], meta["runs"])
+        L.append("| %d | %s%s | %s | %s | %s | %d/%d | %.0f%% | %s | %.0f | %s | %s | %s | %s |" % (
             i, meta["name"], flags, score,
             " | ".join("-" if cat[k] is None else "%.1f" % cat[k] for k in cats),
             " | ".join("-" if l not in lang else "%.1f" % lang[l] for l in langs),
             agg["perfect"], len(agg["tasks"]), agg["compile_rate"],
             fmt_tps(agg["tps"], agg["tps_stdev"]), agg["avg_tokens"],
-            fmt_secs(agg["gen_seconds"]), meta["runs"], meta["date"][:10],
+            fmt_secs(agg["gen_seconds"]), runs, meta["date"][:10],
             meta.get("version", "unknown")))
     total_gen = sum(agg["gen_seconds"] for _, agg in rows)
     L += ["", "Total test time (sum of all Gen time): %s (%.1f hours)." % (fmt_secs(total_gen), total_gen / 3600.0)]
@@ -6116,7 +6127,10 @@ def compare(out_dir, show_all=False):
           "a high Builds with a low Score means the code builds but its logic is wrong.",
           ">",
           "> **Avg tokens**: mean tokens generated per answer, over all answers, including the cut off "
-          "ones (`length`, `loop`, `wall`). The table below gives the median for `stop` answers only."]
+          "ones (`length`, `loop`, `wall`). The table below gives the median for `stop` answers only.",
+          ">",
+          "> **Runs**: answers per task (`--runs`). In an incomplete run, `4/10` means that 4 of the 10 "
+          "runs have an answer for every task."]
     versions = sorted(set(meta.get("version", "unknown") for meta, _ in rows))
     if len(set(version_group(v) for v in versions)) > 1:
         L += ["", "**Warning: these results come from different benchmark versions (%s). Tasks, tests "
