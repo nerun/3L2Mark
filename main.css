@@ -194,24 +194,23 @@ div.admonition {
     font-weight: bold;
     font-size: large;
     letter-spacing: .02em;
-    -webkit-text-stroke: 0.9px rgba(0,0,0,.4);
 }
 
 .admonition.important::before {
     content: "ℹ️ Important";
-    color: #4fc3f7;
+    color: #0ba9f0;
 }
 .admonition.note::before {
     content: "📝 Note";
-    color: #7c9cff;
+    color: #6389ff;
 }
 .admonition.tip::before {
     content: "💡 Tip";
-    color: #00bfa5;
+    color: #00a68f;
 }
 .admonition.warning::before {
     content: "⚠️ Warning";
-    color: #ffb300;
+    color: #e69500;
 }
 .admonition.caution::before {
     content: "🔥 Caution";
