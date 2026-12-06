@@ -29,7 +29,15 @@ python3 codebench.py --migrate results/<model>/<timestamp>   # copy to <timestam
 
 Toolchains on Debian: `sudo apt install default-jdk-headless dotnet10 gcc g++ mono-mcs php-cli`. SQL uses Python's built-in `sqlite3` (needs SQLite >= 3.35).
 
-**Run `--selftest` after every change. It must end with `Self-test PASSED.`** Test C# on both toolchains when touching C# tasks or the build code: `--csharp mcs` and `--csharp dotnet`.
+**Verify each change with what exercises it.** The self-test grades the reference, `given` and extraction cases; it never runs `--compare`, the report or the HTML converter. A self-test must end with `Self-test PASSED.`
+
+| Change | Check |
+|---|---|
+| Tasks, tests, `ref_*`, `given`/`fixes`, prompts, weights | `--selftest --only <ids>` of the tasks touched |
+| Grading and execution (`build_program`, `run_case`, `grade_program`, `extract_code`, `SQL_ENGINE`, toolchain detection) | full `--selftest`; C# on both toolchains (`--csharp mcs`, `--csharp dotnet`) when touching C# tasks or the build code |
+| Reports, `--compare`, HTML, metadata, command-line options | run the affected command (`--compare`, `--migrate`, ...) on a copy of `results/` and read the output; no self-test |
+
+Run the full `--selftest` once before committing a change to grading or tasks, not after every edit.
 
 ## Hard constraints
 
