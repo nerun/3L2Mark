@@ -11,6 +11,7 @@ This benchmark was created because I wanted to evaluate which variant of the Qwe
 | OxCoder-9B | Trained by Claude Fable 5.1 and GLM 5.3 |
 | PentaCoder-9B | Merges Qwopus Coder, MiMo, Ornith, OxCoder, and Qwen3.8 |
 | Qwen3.5-9B | Original |
+| Qwen3.5-9B-Unloop | Fine-tune trained to remove loops and inefficient reasoning |
 | Qwen3.8-9B-Distill | 3.5 trained by 3.8 2.4T A95B |
 | Qwopus3.5-9B-v3 | Trained by Claude Opus 4.6 |
 | Qwopus3.5-9B-Coder | Optimized for agentic coding, tool calling, and logical reasoning |
