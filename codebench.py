@@ -66,11 +66,11 @@ import zlib
 from fractions import Fraction
 from html import escape as html_escape
 
-VERSION = "1.0.2"
+VERSION = "1.0.3"
 # Versions whose tasks, tests, prompts and weights are the same as in this version, so their
 # scores can be mixed and compared. 1.0.x changes leave scores alone (append here); 1.x changes
 # alter them (reset to the new version alone).
-COMPAT = ["1.0", "1.0.1", "1.0.2"]
+COMPAT = ["1.0", "1.0.1", "1.0.2", "1.0.3"]
 # --migrate: runs made by these versions can be brought to this version, because only the tasks
 # in MIGRATE_REDO changed since then. Their records are dropped and --resume asks them again.
 MIGRATE_FROM = []
@@ -5714,6 +5714,9 @@ td.model{
   font-weight:600; max-width:420px; overflow:hidden; text-overflow:ellipsis;
   font-family:ui-monospace,"JetBrains Mono",Menlo,Consolas,monospace; font-size:12.5px;
 }
+td.quant{
+  font-family:ui-monospace,"JetBrains Mono",Menlo,Consolas,monospace; font-size:12.5px; white-space:nowrap;
+}
 table.tasks td.task{
   font-family:ui-monospace,"JetBrains Mono",Menlo,Consolas,monospace; font-size:12.5px;
   font-weight:500; position:sticky; left:0; background:var(--surface); z-index:1;
@@ -5731,7 +5734,7 @@ tr.podium td.rank{color:var(--ink)}
 tr.p1 td.rank{box-shadow:inset 3px 0 0 var(--gold); color:var(--gold)}
 tr.p2 td.rank{box-shadow:inset 3px 0 0 var(--silver); color:var(--silver)}
 tr.p3 td.rank{box-shadow:inset 3px 0 0 var(--bronze); color:var(--bronze)}
-table.ranking td:nth-child(3){font-weight:700}
+table.ranking td:nth-child(4){font-weight:700}
 table.servers td:last-child,table.settings td:last-child{white-space:normal; min-width:22em}
 
 @media (max-width:640px){
@@ -5805,19 +5808,19 @@ def md_table_to_html(block, index):
         parts = []
         for i, text in enumerate(cells):
             cls, extra = None, ""
-            if kind == "ranking" and len(cells) >= 12:
-                cls = "rank" if i == 0 else "model" if i == 1 else None
+            if kind == "ranking" and len(cells) >= 13:
+                cls = "rank" if i == 0 else "model" if i == 1 else "quant" if i == 2 else None
             elif kind in ("cutoffs", "servers"):
-                cls = "rank" if i == 0 else "model" if i == 1 else None
+                cls = "rank" if i == 0 else "model" if i == 1 else "quant" if i == 2 else None
             elif kind == "tasks":
                 cls = "task" if i == 0 else None
-            heated = (kind == "ranking" and len(cells) >= 12 and 2 <= i < 12) or (kind == "tasks" and i > 0)
+            heated = (kind == "ranking" and len(cells) >= 13 and 3 <= i < 13) or (kind == "tasks" and i > 0)
             m = HTML_NUM.match(text) if heated else None
             if m:
                 cls = "heat"
                 extra = _heat(float(m.group(1)))
             parts.append(cell("td", text, i, cls, extra))
-        if kind == "ranking" and len(cells) >= 12 and cells[0] in ("1", "2", "3"):
+        if kind == "ranking" and len(cells) >= 13 and cells[0] in ("1", "2", "3"):
             tr_cls = ' class="podium p%s"' % cells[0]
         out.append("<tr%s>%s</tr>" % (tr_cls, "".join(parts)))
     out += ["</tbody>", "</table>", "</div>"]
@@ -5916,6 +5919,69 @@ def comparison_html(md):
 # Options that pick the model: the model column already names it (the model id is in results.json).
 MODEL_OPTIONS = {"-m", "--model", "-hf", "-hfr", "--hf-repo", "-hff", "--hf-file", "-mu", "--model-url",
                  "-dr", "--docker-repo"}
+# A quantization type in a GGUF file name or a -hf tag (Unsloth's "UD-" prefix is dropped: the tag
+# names the same file without it).
+QUANT_RE = re.compile(r"(?<![A-Za-z0-9])(?:UD-)?(I?Q\d+_[A-Z0-9]+(?:_[A-Z0-9]+)*|TQ\d+_\d+|MXFP4(?:_MOE)?"
+                      r"|NVFP4|BF16|F16|F32)(?![A-Za-z0-9])", re.I)
+HF_REPO_RE = re.compile(r"^[A-Za-z0-9][\w.-]*/[\w.-]+$")
+
+
+def model_quant(meta):
+    """(repository or model, quantization) of a run, for the comparison tables.
+
+    The model comes from the server's -hf option, the Hugging Face cache path of the loaded file, a
+    model id of the form owner/repo, a Hugging Face URL given to -mu, or else the file name without
+    its quantization (a model loaded with -m from elsewhere). The quantization comes from the name
+    of the loaded file, or else from the -hf tag. Missing parts are "-" (the run name stands in for
+    an unknown model)."""
+    srv = meta.get("server") or {}
+    opts = {}
+    for g in option_groups(srv.get("launch") or [])[1]:
+        if len(g) > 1:
+            opts.setdefault(g[0], g[1])
+    hf = opts.get("-hf") or opts.get("-hfr") or opts.get("--hf-repo") or ""
+    hf_repo, _, hf_tag = hf.partition(":")
+    model_id = srv.get("model_id") or ""
+    id_repo, _, id_tag = model_id.partition(":")
+    path = srv.get("model_path") or opts.get("-m") or opts.get("--model") or ""
+    url = opts.get("-mu") or opts.get("--model-url") or ""
+    cache = re.search(r"/models--([^/]+?)--([^/]+)/snapshots/", path)
+    from_url = re.search(r"huggingface\.co/([^/]+/[^/]+)/", url)
+    stem = re.sub(r"\.gguf$", "", os.path.basename(path), flags=re.I)
+    stem = re.sub(r"-\d{5}-of-\d{5}$", "", stem)
+    quants = list(QUANT_RE.finditer(stem))
+    if hf_repo:
+        model = hf_repo
+    elif cache:
+        model = "%s/%s" % cache.groups()
+    elif HF_REPO_RE.match(id_repo):
+        model = id_repo
+    elif from_url:
+        model = from_url.group(1)
+    elif stem:
+        # The file name minus its quantization (the last one: "BF16-...-Q4_K_M" keeps BF16) and the
+        # separators left around it.
+        model = stem[:quants[-1].start()] + stem[quants[-1].end():] if quants else stem
+        model = re.sub(r"[-_.]{2,}", "-", model).strip("-_.") or stem
+    else:
+        model = meta.get("name") or "-"
+    tag = hf_tag or (id_tag if HF_REPO_RE.match(id_repo) else "")
+    if quants:
+        quant = quants[-1].group(1).upper()
+    elif QUANT_RE.fullmatch(tag):
+        quant = QUANT_RE.fullmatch(tag).group(1).upper()
+    else:
+        quant = tag or "-"
+    return model, quant
+
+
+def model_cells(metas):
+    """Model and Quant cells of each run; a run name is added where two runs would look the same."""
+    pairs = [model_quant(m) for m in metas]
+    return [(md_cell(model) + (" (%s)" % md_cell(m["name"]) if pairs.count((model, quant)) > 1 else ""),
+             md_cell(quant)) for m, (model, quant) in zip(metas, pairs)]
+
+
 SAMPLING_SHORT = [("temperature", "temp", None), ("top_k", "top_k", None), ("top_p", "top_p", None),
                   ("min_p", "min_p", None), ("repeat_penalty", "repeat", 1), ("presence_penalty", "presence", 0),
                   ("frequency_penalty", "frequency", 0)]
@@ -5974,8 +6040,9 @@ def server_section(metas, records):
     all_last = all(last_session_only(m, r) for m, r in zip(metas, records))
     L = ["", "## Server and settings", "",
          "Columns # match the main table.", "",
-         "| # | Model | Params | Size | Context | Server sampling | llama.cpp | Server options |",
-         "|---:|---|---:|---:|---:|---|---|---|"]
+         "| # | Model | Quant | Params | Size | Context | Server sampling | llama.cpp | Server options |",
+         "|---:|---|---|---:|---:|---:|---|---|---|"]
+    cells = model_cells(metas)
     for i, (meta, results) in enumerate(zip(metas, records), 1):
         srv = meta["server"]
         if srv.get("launch"):
@@ -5986,8 +6053,8 @@ def server_section(metas, records):
                 opts += " (changed between sessions; last shown)"
         else:
             opts = "not recorded"
-        L.append("| %d | %s | %s | %s | %s | %s | %s | %s |" % (
-            i, meta["name"],
+        L.append("| %d | %s | %s | %s | %s | %s | %s | %s | %s |" % (
+            i, cells[i - 1][0], cells[i - 1][1],
             "%.1fB" % (srv["n_params"] / 1e9) if srv.get("n_params") else "-",
             "%.1f GB" % (srv["size"] / 1e9) if srv.get("size") else "-",
             srv.get("n_ctx") or "-", fmt_sampling(srv.get("sampling") or {}),
@@ -6090,9 +6157,10 @@ def compare(out_dir, show_all=False):
          "Generated %s from %d result set(s)%s." % (
              datetime.datetime.now().strftime("%Y-%m-%d %H:%M"), len(rows),
              "" if show_all else " (latest complete run of each model, or its latest run if none is complete)"), "",
-         "| # | Model | Score | Write | Bugs | Optimize | SQL | " + " | ".join(langs) +
+         "| # | Model | Quant | Score | Write | Bugs | Optimize | SQL | " + " | ".join(langs) +
          " | Solved | Builds | tok/s | Avg tokens | Gen time | Runs | Date | Version |",
-         "|---:|---|---:|---:|---:|---:|---:|" + "---:|" * len(langs) + "---:|---:|---:|---:|---:|---:|---|---|"]
+         "|---:|---|---|---:|---:|---:|---:|---:|" + "---:|" * len(langs) + "---:|---:|---:|---:|---:|---:|---|---|"]
+    cells = model_cells([meta for meta, _ in rows])
     for i, (meta, agg) in enumerate(rows, 1):
         cat = {k: None for k in cats}
         for label, sc, _ in agg["by_category"]:
@@ -6109,8 +6177,8 @@ def compare(out_dir, show_all=False):
         runs = str(meta["runs"])
         if complete[i - 1] < meta["runs"]:
             runs = "%d/%d" % (complete[i - 1], meta["runs"])
-        L.append("| %d | %s%s | %s | %s | %s | %d/%d | %.0f%% | %s | %.0f | %s | %s | %s | %s |" % (
-            i, meta["name"], flags, score,
+        L.append("| %d | %s%s | %s | %s | %s | %s | %d/%d | %.0f%% | %s | %.0f | %s | %s | %s | %s |" % (
+            i, cells[i - 1][0], flags, cells[i - 1][1], score,
             " | ".join("-" if cat[k] is None else "%.1f" % cat[k] for k in cats),
             " | ".join("-" if l not in lang else "%.1f" % lang[l] for l in langs),
             agg["perfect"], len(agg["tasks"]), agg["compile_rate"],
@@ -6148,9 +6216,9 @@ def compare(out_dir, show_all=False):
                   "version of the task they answered): %s. Their scores are not comparable across "
                   "groups.**" % "; ".join(split)]
     L += ["", "## Cut-offs and finished answers", "",
-          "| # | Model | Score | Cut off (%s) | Score of `stop` answers only " % " + ".join("`%s`" % k for k in CUT_OFF) +
+          "| # | Model | Quant | Score | Cut off (%s) | Score of `stop` answers only " % " + ".join("`%s`" % k for k in CUT_OFF) +
           "| Median tokens of `stop` answers |",
-          "|:---:|---|---:|---|---:|---:|"]
+          "|:---:|---|---|---:|---|---:|---:|"]
     for i, ((meta, agg), ex) in enumerate(zip(rows, extras), 1):
         score = "%.1f" % agg["final"]
         if agg["stdev"] is not None:
@@ -6158,8 +6226,8 @@ def compare(out_dir, show_all=False):
         kinds = ", ".join("%d %s" % (n, k) for k, n in ex["kinds"].items() if n)
         cut = "%.1f%% (%d of %d%s)" % (100.0 * ex["cut"] / ex["total"] if ex["total"] else 0,
                                        ex["cut"], ex["total"], ": %s" % kinds if kinds else "")
-        L.append("| %d | %s | %s | %s | %s | %s |" % (
-            i, meta["name"], score, cut,
+        L.append("| %d | %s | %s | %s | %s | %s | %s |" % (
+            i, cells[i - 1][0], cells[i - 1][1], score, cut,
             "-" if ex["stop_score"] is None else "%.1f (n=%d)" % (ex["stop_score"], ex["stop_n"]),
             "-" if ex["stop_tokens"] is None else "%.0f" % ex["stop_tokens"]))
     L += ["", "> [!note]",
