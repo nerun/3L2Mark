@@ -47,6 +47,8 @@ python3 codebench.py --compare-all     # every stored run</code></pre>
 <h2>Report columns</h2>
 <table>
 <tr><th>Column</th><th>Meaning</th></tr>
+<tr><td>Model</td><td>Hugging Face repository of the model (<code>owner/repo</code>), taken from <code>-hf</code> or the cache path of the loaded file; for a file loaded with <code>-m</code> from elsewhere, its name without the quantization. When two runs would show the same model and quantization, the run name follows in parentheses</td></tr>
+<tr><td>Quant</td><td>Quantization of the loaded file (<code>Q4_K_M</code>, <code>IQ4_XS</code>, ...), read from its name or else from the <code>-hf</code> tag; <code>-</code> when neither names one</td></tr>
 <tr><td>Solved</td><td>Tasks the model got completely right in every run</td></tr>
 <tr><td>Builds</td><td>Answers that compiled, or were accepted by the interpreter; it does not mean the code is correct</td></tr>
 <tr><td>Avg tokens</td><td>Mean tokens generated per answer, cut-off ones included</td></tr>
