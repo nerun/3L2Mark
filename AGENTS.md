@@ -13,6 +13,7 @@ Guidance for coding agents working on `codebench.py`.
 - **Grading is objective only.** A test passes or fails by program. No visual judgement, no LLM judge, no style scoring.
 - **Partial credit matters.** Tasks have many independent tests so that near-identical models land on different scores.
 - **Noise is the enemy.** Anything that makes the same answer score differently on two runs or two machines is a bug.
+- **Target: small models (under 35B parameters).** Larger models may come close to 100: that is expected and is not a reason to make tasks harder. The user decided to keep the current tasks.
 
 ## Commands
 
@@ -118,7 +119,7 @@ Program tasks are stdin/stdout programs. Expected outputs are computed at run ti
 4. Run `--selftest --only <id>`, check the original's score, and inspect per-test results for the `given` program to confirm each bug or tier behaves as designed.
 5. For timed tiers, measure the reference, a typical "good enough" solution, and the slow original with `--time-scale 5`.
 6. Avoid well-known puzzle problems (models know them by heart). If most answers to a write task would not compile, give the scaffolding and ask only for the core.
-7. After real runs, a task where every model scores 0 or 100 adds no discrimination: make it easier or harder, or replace it.
+7. After real runs, a task where every model scores 0 or 100 adds no discrimination: make it easier or harder, or replace it. Only models of the target size count here: a larger model scoring 100 everywhere does not justify a change.
 
 **Changing tasks, tests, prompts or weights changes what a score means.** Bump the minor version (`1.1`) whenever you do. The version is stored in `results.json` (`meta.version`) and shown in `report.md`; `--compare` lists it per model and warns when versions differ, and `--resume` refuses a run created by another version.
 
